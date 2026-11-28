@@ -1,3 +1,5 @@
 # Workflows
 
-Esta carpeta queda reservada para pruebas automáticas, entrenamiento del modelo y ejecución del agente. No hay workflows definidos hasta que sus implementaciones reales estén disponibles.
+- `entrenamiento.yml`: entrenamiento manual del modelo predictivo (pruebas, dataset desde Hugging Face o local, compuerta contra persistencia y publicación del modelo aprobado). Ver `modelo/README.md`.
+
+Los workflows del agente y de otras pruebas siguen pendientes.

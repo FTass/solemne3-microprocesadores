@@ -1,0 +1,6 @@
+# Versiones con las que se ejecutaron las pruebas y el entrenamiento (Python 3.13).
+pandas==3.1.1
+numpy==2.5.5
+scikit-learn==1.9.1
+huggingface_hub==2.5.0
+pytest==9.2.0

@@ -1,6 +1,6 @@
 # Solemne 3 de Microprocesadores
 
-Repositorio de preparación para el desarrollo grupal de la Solemne 3. Su objetivo inicial es organizar el trabajo y documentar los componentes pendientes; todavía no implementa firmware, servicios, MQTT, modelos ni agente.
+Repositorio de preparación para el desarrollo grupal de la Solemne 3. Su objetivo inicial es organizar el trabajo y documentar los componentes pendientes; todavía no implementa firmware, servicios, MQTT ni agente. El componente de modelo predictivo ya está implementado en `modelo/`.
 
 ## Estructura
 
@@ -10,7 +10,7 @@ Repositorio de preparación para el desarrollo grupal de la Solemne 3. Su objeti
 - `broker/`: futura configuración de Mosquitto.
 - `backend/`: futura API, persistencia y suscripción MQTT.
 - `frontend/`: futura integración del dashboard existente.
-- `modelo/`: futura predicción temporal de una variable física.
+- `modelo/`: predicción de temperatura a 120 s con compuerta contra persistencia (ver `modelo/README.md`).
 - `agente/`: futuras decisiones deterministas basadas en reglas.
 - `data/`: datasets históricos y ensayos, cuando estén disponibles.
 - `docs/`: ficha, arquitectura, informe técnico y evidencias.
@@ -19,7 +19,7 @@ Repositorio de preparación para el desarrollo grupal de la Solemne 3. Su objeti
 
 El repositorio recibido solo contenía este README. No se encontraron `soleme_captura.py`, datasets históricos ni ensayos de la Solemne 2 para trasladar; tampoco se copiaron archivos de modelo o workflows. Los recursos de la Solemne 2 deben incorporarse desde su repositorio de origen, sin modificarlos ni alterar los datos.
 
-Las carpetas documentan el alcance pendiente. No hay workflows activos ni implementaciones ficticias.
+Las carpetas documentan el alcance pendiente. El único workflow activo es el de entrenamiento del modelo; no hay implementaciones ficticias.
 
 ## Restricciones de diseño
 
