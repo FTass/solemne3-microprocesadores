@@ -1,0 +1,73 @@
+{
+  "schema_version": "1.0",
+  "model_version": 2,
+  "fecha_entrenamiento": "2026-11-28T22:52:02+00:00",
+  "algoritmo": "regresion_lineal_lad",
+  "variable_objetivo": "temp_C",
+  "unidad": "°C",
+  "horizonte_s": 120,
+  "horizonte_ventanas": 6,
+  "ventana_s": 20,
+  "min_lecturas_ventana": 5,
+  "intervalo_muestreo_s": 2,
+  "tipo_objetivo": "cambio",
+  "formula": "valor_predicho = valor_actual + intercepto + sum(coeficientes[i] * variables_entrada[i])",
+  "valor_actual": "media de la última ventana completa de la variable objetivo",
+  "variables_entrada": [
+    "ultima_menos_media"
+  ],
+  "definiciones": {
+    "ultima_menos_media": "ultima lectura cruda de la ventana actual menos la media de la ventana actual"
+  },
+  "ventanas_requeridas": 1,
+  "coeficientes": [
+    1.4166666666666754
+  ],
+  "intercepto": 0.0,
+  "rango_valido": [
+    -10.0,
+    60.0
+  ],
+  "antiguedad_maxima_s": 60,
+  "metricas": {
+    "conjunto": "prueba",
+    "mae_modelo": 0.020342186028882464,
+    "mae_persistencia": 0.021769560911191844,
+    "rmse_modelo": 0.0825735360186386,
+    "rmse_persistencia": 0.08578327198513146,
+    "mae_persistencia_ultima_lectura": 0.02039690400205504,
+    "n_prueba": 3029
+  },
+  "compuerta": {
+    "condicion": "mae_modelo < mae_persistencia",
+    "aprobado": true
+  },
+  "datos": {
+    "registros": 151457,
+    "ventanas_totales": 15175,
+    "ventanas_insuficientes": 0,
+    "lecturas_por_ventana_media": 9.981,
+    "inicio": "2026-10-18 00:04:20",
+    "fin": "2026-10-21 12:22:20",
+    "particion": {
+      "entrenamiento_final": [
+        "2026-10-18 00:04:20",
+        "2026-10-20 19:28:40"
+      ],
+      "seleccion_entrenamiento": [
+        "2026-10-18 00:04:20",
+        "2026-10-20 02:37:00"
+      ],
+      "seleccion_validacion": [
+        "2026-10-20 02:39:20",
+        "2026-10-20 19:28:40"
+      ],
+      "prueba": [
+        "2026-10-20 19:31:00",
+        "2026-10-21 12:22:20"
+      ],
+      "n_entrenamiento_final": 12134,
+      "n_prueba": 3029
+    }
+  }
+}
