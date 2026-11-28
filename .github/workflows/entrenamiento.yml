@@ -1,0 +1,135 @@
+name: Entrenamiento del modelo
+
+# Ejecución manual. Configuración (Settings > Secrets and variables > Actions):
+#   Variables: HF_DATASET_REPO (p. ej. usuario/solemne3-lecturas), HF_MODEL_REPO (opcional)
+#   Secretos:  HF_TOKEN (solo si el dataset es privado o para subir el modelo a Hugging Face)
+on:
+  workflow_dispatch:
+    inputs:
+      fuente:
+        description: "Origen del dataset (local = CSV versionados en data/, solo desarrollo)"
+        type: choice
+        options: [huggingface, local]
+        default: huggingface
+
+permissions:
+  contents: write # para versionar el modelo aprobado en modelo/publicado/
+
+concurrency:
+  group: entrenamiento-modelo
+  cancel-in-progress: false
+
+jobs:
+  entrenar:
+    runs-on: ubuntu-latest
+    env:
+      HF_DATASET_REPO: ${{ vars.HF_DATASET_REPO }}
+      HF_MODEL_REPO: ${{ vars.HF_MODEL_REPO }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: modelo/requirements.txt
+
+      - name: Instalar dependencias
+        run: pip install -r modelo/requirements.txt
+
+      - name: Pruebas
+        run: python -m pytest modelo/tests -q
+
+      - name: Obtener dataset desde Hugging Face
+        if: inputs.fuente == 'huggingface'
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          if [ -z "$HF_DATASET_REPO" ]; then
+            echo "::error::Configure la variable HF_DATASET_REPO o ejecute con fuente=local"
+            exit 1
+          fi
+          python -m modelo.download dataset --repo "$HF_DATASET_REPO" --destino data/hf
+          echo "DATOS=data/hf/**/*.csv" >> "$GITHUB_ENV"
+
+      - name: Usar dataset local (desarrollo)
+        if: inputs.fuente == 'local'
+        run: |
+          if ! ls data/*.csv > /dev/null 2>&1; then
+            echo "::error::No hay archivos CSV versionados en data/"
+            exit 1
+          fi
+          echo "DATOS=data/*.csv" >> "$GITHUB_ENV"
+
+      - name: Entrenar, evaluar y aplicar compuerta
+        run: python -m modelo.train --datos "$DATOS" | tee entrenamiento.log
+
+      - name: Registrar métricas
+        id: resultado
+        run: |
+          python - <<'EOF'
+          import json, os
+          r = json.load(open("modelo/salida/resultado.json", encoding="utf-8"))
+          m = r["metricas_prueba"]
+          aprobado = r["compuerta"]["aprobado"]
+          resumen = [
+              f"## Entrenamiento: {r['variable']} a {r['horizonte_s']} s",
+              "",
+              "| Métrica (prueba) | Modelo | Persistencia |",
+              "|---|---|---|",
+              f"| MAE | {m['mae_modelo']:.5f} | {m['mae_persistencia']:.5f} |",
+              f"| RMSE | {m['rmse_modelo']:.5f} | {m['rmse_persistencia']:.5f} |",
+              "",
+              f"Algoritmo: `{r['algoritmo']}` con `{r['entradas']}`",
+              "",
+              f"**Compuerta `{r['compuerta']['condicion']}`: {'APROBADO' if aprobado else 'RECHAZADO'}**",
+              "",
+              r["mensaje"],
+          ]
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
+              f.write("\n".join(resumen) + "\n")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              f.write(f"aprobado={'true' if aprobado else 'false'}\n")
+              f.write(f"version={r['model_version'] or ''}\n")
+          print("\n".join(resumen))
+          EOF
+
+      - name: Guardar registro de la ejecución
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: entrenamiento-${{ github.run_number }}
+          path: |
+            entrenamiento.log
+            modelo/salida/
+            modelo/publicado/
+          if-no-files-found: ignore
+
+      - name: Versionar modelo aprobado en el repositorio
+        if: steps.resultado.outputs.aprobado == 'true'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add modelo/publicado
+          git commit -m "Modelo v${{ steps.resultado.outputs.version }} aprobado por la compuerta"
+          git push
+
+      - name: Publicar modelo aprobado en Hugging Face
+        if: steps.resultado.outputs.aprobado == 'true' && env.HF_MODEL_REPO != ''
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          if [ -z "$HF_TOKEN" ]; then
+            echo "::warning::HF_MODEL_REPO definido pero falta el secreto HF_TOKEN; no se publica en Hugging Face"
+            exit 0
+          fi
+          python - <<'EOF'
+          import os
+          from huggingface_hub import HfApi
+          HfApi(token=os.environ["HF_TOKEN"]).upload_folder(
+              folder_path="modelo/publicado",
+              repo_id=os.environ["HF_MODEL_REPO"],
+              repo_type="model",
+              commit_message="Modelo v${{ steps.resultado.outputs.version }} aprobado por la compuerta",
+          )
+          EOF

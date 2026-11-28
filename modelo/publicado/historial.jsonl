@@ -1,0 +1,1 @@
+{"model_version": 1, "fecha_entrenamiento": "2026-11-28T19:42:00+00:00", "variable_objetivo": "temp_C", "horizonte_s": 120, "mae_modelo": 0.020342186028882464, "mae_persistencia": 0.021769560911191844, "sha256": "990af4889ed5b671e23bcf4f0e1fa91c70a78b3609f117c30557345802d37c6b"}
