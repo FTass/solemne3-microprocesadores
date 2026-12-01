@@ -1,17 +1,4 @@
-/**
- * Endpoint HTTP autenticado (Google Apps Script Web App) para el agente IoT.
- *
- * Propiedades requeridas en Script Properties
- * (Configuración del proyecto -> Propiedades de secuencia de comandos):
- *   - DRIVE_API_KEY   : Clave secreta compartida (generar con `openssl rand -hex 32`)
- *   - DRIVE_FOLDER_ID : ID de la carpeta Agente_eqXX/ en Google Drive
- *
- * IMPORTANTE:
- *   - Nunca escriba la clave secreta directamente en este archivo.
- *   - Despliegue como "Aplicación web", Ejecutar como "Yo", Acceso "Cualquier persona".
- *   - Todas las operaciones autenticadas se envían por POST con JSON en el cuerpo
- *     para evitar exponer `api_key` en URLs o historiales.
- */
+
 
 var ALLOWED_ROOT_FILES = {
   "agente.md": "text/markdown",
