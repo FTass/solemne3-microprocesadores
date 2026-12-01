@@ -1,0 +1,36 @@
+{
+  "schema_version": "1.0",
+  "equipo": "eqXX",
+  "variable_critica": "temp_C",
+  "unidad": "°C",
+  "horizonte_modelo_s": 120,
+  "horizonte_proyeccion_s": 300,
+  "actuador": "led",
+  "estado_seguro": "apagar",
+  "acciones_permitidas": [
+    "encender",
+    "apagar"
+  ],
+  "reglas": {
+    "umbral_encender_c": 27.5,
+    "umbral_apagar_c": 26.5,
+    "pendiente_minima_c_por_min": 0.05,
+    "ventana_tendencia_s": 300,
+    "tolerancia_acierto_c": 0.5
+  },
+  "limites": {
+    "duracion_min_s": 10,
+    "duracion_max_s": 300,
+    "duracion_defecto_s": 120,
+    "ttl_orden_s": 300,
+    "max_acciones_por_hora": 4,
+    "tiempo_minimo_entre_acciones_s": 300,
+    "max_alertas_por_hora": 6,
+    "prioridad_manual_s": 600
+  },
+  "restricciones": {
+    "puede_modificar_firmware": false,
+    "puede_modificar_umbrales_nodo": false,
+    "requiere_validacion_lider": true
+  }
+}

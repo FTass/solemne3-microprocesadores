@@ -1,0 +1,3 @@
+# Dependencias del agente (reutiliza las del modelo + paho-mqtt para el puente del líder).
+-r ../modelo/requirements.txt
+paho-mqtt>=2.1.0
