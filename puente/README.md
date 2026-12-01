@@ -21,3 +21,17 @@ python -m puente.export_dataset --fuente-csv lecturas.csv --intervalo 600
 Antes del primer entrenamiento desde Hugging Face hay que subir una vez el dataset histórico al repositorio (por ejemplo, `hf upload <repo> data/grupo_1_20261018_sensores.csv historico/grupo_1_20261018_sensores.csv --repo-type dataset`). El entrenamiento combina todos los CSV del repositorio y descarta los timestamps repetidos.
 
 Las pruebas están en `modelo/tests/test_export.py`. La subida real a Hugging Face todavía no se ha probado porque no hay credenciales.
+
+## Descarga y validación de decisiones del agente (`consumir_decision.py`)
+
+La máquina líder descarga `decision.json` y `politicas.json` desde el endpoint de Google Drive (o desde la caché local del agente si no hay Internet), valida la orden contra guardarraíles, expiración, idempotencia y prioridad de órdenes manuales (10 min), y publica en:
+
+- `micro/{equipo}/actuador/{actuador}/cmd` (QoS 1, no retenido) cuando la orden física es válida.
+- `micro/{equipo}/agente/decision` (QoS 1, no retenido) para informar al backend y dashboard.
+
+```bash
+# Prueba local sin Mosquitto:
+python -m puente.consumir_decision --solo-local --publicador-local puente/publicaciones.jsonl --forzar-lider --una-vez
+```
+
+Las pruebas están en `agente/tests/test_consumir_decision.py`.

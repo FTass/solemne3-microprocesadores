@@ -1,0 +1,126 @@
+name: Ejecución del agente
+
+# Ejecución manual (workflow_dispatch) para demostración y pruebas.
+# Para activar ejecución periódica automática, descomente el bloque `schedule`
+# una vez configurados los Secretos y Variables en GitHub:
+#   Variables: EQUIPO_ID (ej. eq01), HF_DATASET_REPO (ej. usuario/solemne3-lecturas)
+#   Secretos:  DRIVE_ENDPOINT_URL, DRIVE_API_KEY, HF_TOKEN (si dataset privado),
+#              TELEGRAM_BOT_TOKEN (opcional), TELEGRAM_CHAT_ID (opcional)
+on:
+  workflow_dispatch:
+    inputs:
+      fuente:
+        description: "Origen de las lecturas (local = CSV en data/, huggingface = dataset HF)"
+        type: choice
+        options: [huggingface, local]
+        default: local
+      usar_ultimo_ts:
+        description: "Usar el último timestamp del CSV como hora de referencia (útil con datos históricos)"
+        type: boolean
+        default: true
+      solo_local:
+        description: "No escribir en Google Drive (solo simulación local)"
+        type: boolean
+        default: false
+  # schedule:
+  #   - cron: "*/15 * * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ejecucion-agente
+  cancel-in-progress: false
+
+jobs:
+  agente:
+    runs-on: ubuntu-latest
+    env:
+      EQUIPO_ID: ${{ vars.EQUIPO_ID }}
+      HF_DATASET_REPO: ${{ vars.HF_DATASET_REPO }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: |
+            modelo/requirements.txt
+            agente/requirements.txt
+
+      - name: Instalar dependencias
+        run: pip install -r agente/requirements.txt
+
+      - name: Pruebas automáticas del agente
+        run: python -m pytest agente/tests -q
+
+      - name: Ejecutar ciclo del agente
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          DRIVE_ENDPOINT_URL: ${{ secrets.DRIVE_ENDPOINT_URL }}
+          DRIVE_API_KEY: ${{ secrets.DRIVE_API_KEY }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          FUENTE="${{ inputs.fuente || 'huggingface' }}"
+          ARGS="--fuente $FUENTE"
+          if [ "$FUENTE" = "local" ]; then
+            ARGS="$ARGS --datos data/*.csv"
+          fi
+          if [ "${{ inputs.usar_ultimo_ts }}" = "true" ]; then
+            ARGS="$ARGS --usar-ultimo-ts"
+          fi
+          if [ "${{ inputs.solo_local }}" = "true" ]; then
+            ARGS="$ARGS --solo-local"
+          fi
+          python -m agente.agente $ARGS | tee agente.log
+
+      - name: Publicar resumen de la ejecución
+        if: always()
+        run: |
+          python - <<'EOF'
+          import json, os
+          from pathlib import Path
+
+          ruta = Path("agente/salida/ultimo_ciclo.json")
+          if not ruta.exists():
+              print("No se generó agente/salida/ultimo_ciclo.json")
+              raise SystemExit(0)
+
+          r = json.loads(ruta.read_text(encoding="utf-8"))
+          dec = r["decision"]
+          pred = dec["prediccion"]
+          mem = r["resumen_memoria"]
+          guard = r["guardado_drive"]
+
+          resumen = [
+              f"## Agente ({r['equipo']}) — `{dec['id']}`",
+              "",
+              "| Campo | Valor |",
+              "|---|---|",
+              f"| Modo | `{r['modo_operacion']}` (sin LLM) |",
+              f"| Estado modelo | `{pred['estado']}` |",
+              f"| Actual / Predicho ({pred['horizonte_s']} s) | `{pred['valor_actual']}` / `{pred['valor_predicho']}` {pred['unidad']} |",
+              f"| Acción aprobada | `{dec['accion']}` ({dec['actuador']}, {dec['duracion_s']} s) |",
+              f"| Guardarraíl / bloqueo | `{dec['bloqueada_por'] or 'ninguno'}` |",
+              f"| Sincronización Drive | `{'ok' if guard.get('sincronizado') else 'offline/local'}` |",
+              f"| Informe | `{r['informe']['archivo']}` |",
+              f"| Memoria (aciertos / evaluadas) | `{mem['aciertos']} / {mem['evaluadas']}` |",
+              "",
+              f"**Motivo:** {dec['motivo']}",
+          ]
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
+              f.write("\n".join(resumen) + "\n")
+          print("\n".join(resumen))
+          EOF
+
+      - name: Guardar registros e informe como artefacto
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: agente-${{ github.run_number }}
+          path: |
+            agente.log
+            agente/salida/
+          if-no-files-found: ignore
