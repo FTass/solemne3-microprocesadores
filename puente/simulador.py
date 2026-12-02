@@ -38,6 +38,7 @@ class FuenteSimulada:
         self._filas = self._abrir_csv()
         self._proxima = time.monotonic()
         self._respuestas = []  # líneas que "manda" el Arduino simulado (estado del actuador)
+        self._estado = None    # último estado del actuador simulado
 
     def leer_linea(self) -> str | None:
         if self._respuestas:
@@ -54,11 +55,14 @@ class FuenteSimulada:
         return ",".join(fila[columna] for columna in self.columnas)
 
     def escribir(self, linea: str) -> bool:
-        orden = json.loads(linea)
-        encendido = orden["accion"] == "encender"
-        estado = {self.actuador: "encendido" if encendido else "apagado", "id": orden["id"],
-                  "restante_s": orden["duracion_s"] if encendido else 0}
-        self._respuestas.append(json.dumps(estado))
+        """Contesta como el firmware: aplica la orden, o responde el latido con el estado del actuador."""
+        mensaje = json.loads(linea)
+        if "accion" in mensaje:
+            encendido = mensaje["accion"] == "encender"
+            self._estado = {self.actuador: "encendido" if encendido else "apagado", "id": mensaje["id"],
+                            "restante_s": mensaje["duracion_s"] if encendido else 0}
+        if self._estado:
+            self._respuestas.append(json.dumps(self._estado))
         return True
 
     def cerrar(self) -> None:

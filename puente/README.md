@@ -17,15 +17,18 @@ Publica el estado del nodo retenido, con Last Will. Si el nodo tiene LED, valida
 ```
 
 El mapeo de campos, los rangos de la hoja de datos de cada sensor y los límites de las órdenes están en
-`config.toml`. Las contraseñas van en el `.env`. La instalación, las pruebas y lo que falta según la
-rúbrica están en `broker/README.md`.
+`config.toml`. Las contraseñas van en el `.env`. El puente se conecta al broker por TLS (8883) y necesita
+`broker/certs/ca.crt`. Para levantar el broker, ver `broker/README.md`.
 
 Formato serie para el firmware del nodo con LED, una línea JSON por mensaje (detalle en `ordenes.py`):
 
-- PC → Arduino: `{"id":"eq07-20261201T1016","accion":"encender","duracion_s":120,"ttl_s":284}`.
+- PC → Arduino, orden: `{"id":"eq07-20261201T1016","accion":"encender","duracion_s":120,"ttl_s":284}`.
   El Arduino la descarta si `ttl_s <= 0` o si el `id` es igual al de la última orden que aplicó.
-- Arduino → PC: `{"led":"encendido","id":"eq07-20261201T1016","restante_s":120}`, cada vez que cambia.
-- Telemetría del Arduino B: `temperatura,humedad`, igual que los dos primeros campos del Arduino A.
+- PC → Arduino, latido cada 20 s mientras hay broker: `{"latido":1}`. Si en 60 s no llega una orden válida
+  ni un latido, el Arduino apaga el LED (modo seguro).
+- Arduino → PC, estado del LED al arrancar, cuando cambia y en respuesta a cada latido:
+  `{"led":"encendido","id":"eq07-20261201T1016","restante_s":120}`. En modo seguro, `"id":"modo_seguro"`.
+- Arduino → PC, telemetría del Arduino B cada 2 s: `{"temp_C":23.4,"hum_pct":51.8}`.
 
 ## Exportación del dataset a Hugging Face (`export_dataset.py`)
 

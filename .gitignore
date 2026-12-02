@@ -50,3 +50,6 @@ agente.log
 
 # Contraseñas de Mosquitto generadas desde .env
 broker/passwd
+
+# Certificados y llaves TLS de Mosquitto (crear_certificados.sh)
+broker/certs/

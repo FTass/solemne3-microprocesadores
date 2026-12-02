@@ -10,13 +10,19 @@ Formato serie que asume el puente (para el firmware del nodo con LED), una líne
       ttl_s son los segundos que le quedan a la orden antes de vencer, porque el Arduino no tiene reloj.
       El Arduino la descarta si ttl_s <= 0 o si el id es igual al de la última orden que aplicó.
 
-  Arduino → PC, estado del LED, cada vez que cambia:
+  PC → Arduino, latido cada 20 s mientras el puente está conectado al broker:
+      {"latido":1}
+      Si en 60 s no llega una orden válida ni un latido, el Arduino apaga el LED (modo seguro).
+
+  Arduino → PC, estado del LED: al arrancar, cada vez que cambia y en respuesta a cada latido:
       {"led":"encendido","id":"eq07-20261201T1016","restante_s":120}
       {"led":"apagado","id":"eq07-20261201T1016","restante_s":0}
+      {"led":"apagado","id":"modo_seguro","restante_s":0}
       El puente lo publica retenido en micro/eq07/actuador/led/estado.
 
-  Arduino → PC, telemetría: la misma trama CSV del Arduino A (temperatura,humedad,...)
-  o JSON con las claves definidas en config.toml.
+  Arduino → PC, telemetría cada 2 s, en JSON con las claves de config.toml:
+      {"temp_C":23.4,"hum_pct":51.8}
+      El Arduino A todavía manda CSV (temperatura,humedad,lux,distancia,bpm,movimiento); el puente acepta los dos.
 """
 
 from __future__ import annotations

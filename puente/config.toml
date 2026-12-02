@@ -5,7 +5,10 @@ equipo = "eq07"              # EQUIPO_ID del .env tiene prioridad
 
 [mqtt]
 host = "localhost"           # MQTT_BROKER_HOST o --broker tienen prioridad
-puerto = 1883                # MQTT_BROKER_PORT tiene prioridad
+puerto = 1883                # sin TLS; MQTT_BROKER_PORT tiene prioridad
+tls = true                   # el puente se conecta cifrado (bonificación TLS de la pauta)
+puerto_tls = 8883
+ca = "broker/certs/ca.crt"   # CA que firmó el certificado del broker, relativa a la raíz del repo
 keepalive_s = 15             # si el puente muere sin avisar, el broker publica el Last Will en ~1,5 × keepalive
 
 [cola]
@@ -14,6 +17,7 @@ carpeta = "datos"            # relativa a puente/; ahí quedan las bases SQLite 
 [serie]
 sin_datos_s = 10             # sin líneas del Arduino durante este tiempo → nodo offline (manda cada ~2 s)
 reintento_s = 2              # pausa entre intentos de abrir el puerto
+latido_s = 20                # latido al nodo con actuador, solo con broker; sin orden ni latido en 60 s → modo seguro
 
 # Rangos válidos según la hoja de datos de cada sensor. Una lectura NaN o fuera de rango se descarta.
 [rangos]
@@ -43,12 +47,12 @@ campos = ["temp_C", "hum_pct", "luz_lux", "dist_cm", "bpm", "movimiento"]
 actuador = ""
 columnas_simulador = ["temp_C", "hum_pct", "luz_lux", "dist_cm", "bpm", "movimiento"]
 
-[nodos.n2]                   # Arduino B en el PC: DHT11 + LED, con el mismo formato que el A
+[nodos.n2]                   # Arduino B en el PC: DHT11 + LED; manda JSON, como pide la pauta
 usuario = "nodo_n2"
 clave_env = "MQTT_PASS_NODO_N2"
 puerto_serie = "auto"
 baudios = 9600
-formato = "csv"
-campos = ["temp_C", "hum_pct"]
+formato = "json"
+campos = { temp_C = "temp_C", hum_pct = "hum_pct" }
 actuador = "led"
 columnas_simulador = ["temp_C", "hum_pct"]
