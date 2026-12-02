@@ -3,7 +3,8 @@
 Se conecta al otro extremo de un par de pty creado con socat y se porta como el firmware:
 manda la trama del Arduino cada 2 s y, si es el nodo con LED, aplica las órdenes, contesta cada
 latido con el estado del LED y lo apaga si pasan 60 s sin orden ni latido (modo seguro).
-Cada 10 tramas manda una humedad inválida para probar el descarte.
+n1 manda CSV, como el Arduino A real, y n2 manda JSON. Cada 10 tramas manda una humedad inválida
+para probar el descarte.
 
     socat pty,raw,echo=0,link=/tmp/tty_puente pty,raw,echo=0,link=/tmp/tty_arduino &
     python -m puente.arduino_falso --puerto /tmp/tty_arduino --nodo n2
@@ -54,12 +55,13 @@ def main(argv=None) -> None:
             tramas += 1
             temp += random.uniform(-0.1, 0.1)
             hum += random.uniform(-0.3, 0.3)
-            humedad = "nan" if tramas % 10 == 0 else f"{hum:.2f}"
-            if args.nodo == "n1":  # temperatura,humedad,lux,distancia,bpm,movimiento
+            invalida = tramas % 10 == 0
+            if args.nodo == "n1":  # Arduino A, CSV: temperatura,humedad,lux,distancia,bpm,movimiento
+                humedad = "nan" if invalida else f"{hum:.2f}"
                 linea = (f"{temp:.2f},{humedad},{random.uniform(340, 350):.1f},"
                          f"{random.uniform(40, 45):.2f},{random.randint(60, 90)},{random.randint(0, 1)}")
-            else:                  # Arduino B: temperatura,humedad
-                linea = f"{temp:.2f},{humedad}"
+            else:                  # Arduino B, JSON (95 %RH está fuera del rango del DHT11)
+                linea = json.dumps({"temp_C": round(temp, 1), "hum_pct": 95.0 if invalida else round(hum, 1)})
             puerto.write((linea + "\n").encode())
 
         if led["estado"] == "encendido" and ahora >= led["hasta"]:  # terminó la duración

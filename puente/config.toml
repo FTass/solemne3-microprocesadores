@@ -44,12 +44,12 @@ campos = ["temp_C", "hum_pct", "luz_lux", "dist_cm", "bpm", "movimiento"]
 actuador = ""
 columnas_simulador = ["temp_C", "hum_pct", "luz_lux", "dist_cm", "bpm", "movimiento"]
 
-[nodos.n2]                   # Arduino B en el PC: DHT11 + LED, con el mismo formato que el A
+[nodos.n2]                   # Arduino B en el PC: DHT11 + LED; manda JSON, como pide la pauta
 usuario = "nodo_n2"
 clave_env = "MQTT_PASS_NODO_N2"
 puerto_serie = "auto"
 baudios = 9600
-formato = "csv"
-campos = ["temp_C", "hum_pct"]
+formato = "json"
+campos = { temp_C = "temp_C", hum_pct = "hum_pct" }
 actuador = "led"
 columnas_simulador = ["temp_C", "hum_pct"]

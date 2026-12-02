@@ -20,8 +20,9 @@ Formato serie que asume el puente (para el firmware del nodo con LED), una líne
       {"led":"apagado","id":"modo_seguro","restante_s":0}
       El puente lo publica retenido en micro/eq07/actuador/led/estado.
 
-  Arduino → PC, telemetría: la misma trama CSV del Arduino A (temperatura,humedad,...)
-  o JSON con las claves definidas en config.toml.
+  Arduino → PC, telemetría cada 2 s, en JSON con las claves de config.toml:
+      {"temp_C":23.4,"hum_pct":51.8}
+      El Arduino A todavía manda CSV (temperatura,humedad,lux,distancia,bpm,movimiento); el puente acepta los dos.
 """
 
 from __future__ import annotations
