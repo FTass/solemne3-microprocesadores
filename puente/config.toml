@@ -5,7 +5,10 @@ equipo = "eq07"              # EQUIPO_ID del .env tiene prioridad
 
 [mqtt]
 host = "localhost"           # MQTT_BROKER_HOST o --broker tienen prioridad
-puerto = 1883                # MQTT_BROKER_PORT tiene prioridad
+puerto = 1883                # sin TLS; MQTT_BROKER_PORT tiene prioridad
+tls = true                   # el puente se conecta cifrado (bonificación TLS de la pauta)
+puerto_tls = 8883
+ca = "broker/certs/ca.crt"   # CA que firmó el certificado del broker, relativa a la raíz del repo
 keepalive_s = 15             # si el puente muere sin avisar, el broker publica el Last Will en ~1,5 × keepalive
 
 [cola]

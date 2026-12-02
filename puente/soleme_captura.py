@@ -316,10 +316,19 @@ def armar_puente(nodo: str, cfg: dict, broker: str | None, fuente, parser, clien
         raise SystemExit(f"Falta {cfg_nodo['clave_env']} en el .env")
 
     host = os.environ.get("MQTT_BROKER_HOST") or cfg["mqtt"]["host"]
-    puerto = int(os.environ.get("MQTT_BROKER_PORT") or cfg["mqtt"]["puerto"])
+    tls = cfg["mqtt"]["tls"]
+    if tls:
+        puerto = cfg["mqtt"]["puerto_tls"]
+    else:
+        puerto = int(os.environ.get("MQTT_BROKER_PORT") or cfg["mqtt"]["puerto"])
     if broker:  # --broker host[:puerto]
         host, _, resto = broker.partition(":")
         puerto = int(resto) if resto else puerto
+    ca = None
+    if tls:
+        ca = CARPETA.parent / cfg["mqtt"]["ca"]
+        if not ca.exists():
+            raise SystemExit(f"Falta {ca}: corre broker/crear_certificados.sh o copia el ca.crt del broker")
 
     carpeta = CARPETA / cfg["cola"]["carpeta"]
     carpeta.mkdir(parents=True, exist_ok=True)
@@ -339,6 +348,7 @@ def armar_puente(nodo: str, cfg: dict, broker: str | None, fuente, parser, clien
         topico_estado=f"micro/{equipo}/nodo/{nodo}/estado",
         ultima_voluntad=ultima_voluntad,
         topico_ordenes=f"micro/{equipo}/actuador/{actuador}/cmd" if actuador else None,
+        ca=ca,
         log=log,
     )
     validador = ValidadorOrdenes(actuador, **cfg["ordenes"]) if actuador else None

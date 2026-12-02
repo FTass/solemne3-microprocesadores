@@ -4,6 +4,7 @@
 - Sesión persistente (clean_session=False): mientras el puente está desconectado, el broker le guarda
   las órdenes QoS 1 y se las entrega al volver.
 - Los estados retenidos se vuelven a publicar en cada reconexión.
+- TLS (si config.toml lo activa): conexión cifrada y verificación del certificado del broker con nuestra CA.
 """
 
 from __future__ import annotations
@@ -18,9 +19,10 @@ import paho.mqtt.client as mqtt
 
 class ConexionMQTT:
     def __init__(self, cliente_id, usuario, clave, host, puerto, keepalive_s,
-                 topico_estado, ultima_voluntad: dict, topico_ordenes=None, log=None):
+                 topico_estado, ultima_voluntad: dict, topico_ordenes=None, ca=None, log=None):
         self.log = log or logging.getLogger(__name__)
         self.host, self.puerto, self.keepalive_s = host, puerto, keepalive_s
+        self.tls = ca is not None
         self.topico_ordenes = topico_ordenes
         self.ordenes = queue.Queue()  # órdenes recibidas; las procesa el hilo principal del puente
         self.conectado = threading.Event()
@@ -32,6 +34,10 @@ class ConexionMQTT:
         self.cliente.username_pw_set(usuario, clave)
         self.cliente.will_set(topico_estado, json.dumps(ultima_voluntad), qos=1, retain=True)
         self.cliente.reconnect_delay_set(min_delay=1, max_delay=10)
+        if self.tls:
+            # Cifra la conexión y verifica que el broker tenga un certificado firmado por nuestra CA
+            # y emitido para el host al que nos conectamos.
+            self.cliente.tls_set(ca_certs=str(ca))
         self.cliente.on_connect = self._al_conectar
         self.cliente.on_disconnect = self._al_desconectar
         self.cliente.on_subscribe = self._al_suscribir
@@ -63,7 +69,7 @@ class ConexionMQTT:
         if codigo.is_failure:
             self.log.error("El broker rechazó la conexión: %s", codigo)
             return
-        self.log.info("Conectado al broker %s:%s", self.host, self.puerto)
+        self.log.info("Conectado al broker %s:%s%s", self.host, self.puerto, " (TLS)" if self.tls else "")
         if self.topico_ordenes:
             cliente.subscribe(self.topico_ordenes, qos=1)
         with self._candado:
