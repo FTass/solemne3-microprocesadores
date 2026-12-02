@@ -14,6 +14,7 @@ carpeta = "datos"            # relativa a puente/; ahí quedan las bases SQLite 
 [serie]
 sin_datos_s = 10             # sin líneas del Arduino durante este tiempo → nodo offline (manda cada ~2 s)
 reintento_s = 2              # pausa entre intentos de abrir el puerto
+latido_s = 20                # latido al nodo con actuador, solo con broker; sin orden ni latido en 60 s → modo seguro
 
 # Rangos válidos según la hoja de datos de cada sensor. Una lectura NaN o fuera de rango se descarta.
 [rangos]

@@ -36,6 +36,7 @@ from puente.ordenes import ValidadorOrdenes
 CARPETA = Path(__file__).resolve().parent
 CONFIG_DEFECTO = CARPETA / "config.toml"
 ENV_DEFECTO = CARPETA.parent / ".env"
+LATIDO = '{"latido":1}'  # PC → Arduino: el puente y el broker siguen vivos
 
 
 class FuenteSerie:
@@ -113,9 +114,10 @@ class Puente:
     """Une la fuente de datos (serie o simulador), la cola local y el broker para un nodo."""
 
     def __init__(self, nodo, equipo, fuente, parser, cola, conexion, validador=None,
-                 actuador="", sin_datos_s=10, simulado=False, log=None):
+                 actuador="", sin_datos_s=10, latido_s=20, simulado=False, log=None):
         self.nodo, self.fuente, self.parser, self.cola, self.conexion = nodo, fuente, parser, cola, conexion
         self.validador, self.actuador, self.sin_datos_s, self.simulado = validador, actuador, sin_datos_s, simulado
+        self.latido_s = latido_s
         self.log = log or logging.getLogger(f"puente.{nodo}")
         base = f"micro/{equipo}"
         self.topico_telemetria = f"{base}/nodo/{nodo}/telemetria"
@@ -126,6 +128,7 @@ class Puente:
         self._ultima_linea = float("-inf")
         self._estado = None
         self._inicio = time.monotonic()
+        self._ultimo_latido = float("-inf")
 
     def ejecutar(self) -> None:
         """Bucle principal: lee el Arduino, revisa el estado y atiende órdenes hasta que se detiene."""
@@ -140,6 +143,7 @@ class Puente:
                     self._procesar(linea)
                 self._revisar_estado()
                 self._atender_ordenes()
+                self._enviar_latido()
         finally:
             self._detener.set()
             self._cerrar(despachador)
@@ -246,6 +250,14 @@ class Puente:
                 self.cola.registrar_orden(orden["id"])
                 self.log.info("Orden %s enviada al Arduino: %s", orden["id"], linea)
 
+    def _enviar_latido(self) -> None:
+        """Le avisa cada latido_s al nodo con actuador que el puente y el broker siguen vivos.
+        Si deja de llegar (se cayó el puente, el PC o el broker), el firmware pasa a modo seguro a los 60 s."""
+        if not self.actuador or not self.conexion.conectado.is_set() or not self.fuente.abierta:
+            return
+        if time.monotonic() - self._ultimo_latido >= self.latido_s and self.fuente.escribir(LATIDO):
+            self._ultimo_latido = time.monotonic()
+
     def _cerrar(self, despachador: threading.Thread) -> None:
         """Salida ordenada: avisa "offline" (sin Last Will, porque la desconexión es limpia)."""
         info = self._publicar_estado("offline", "puente_detenido")
@@ -330,8 +342,9 @@ def armar_puente(nodo: str, cfg: dict, broker: str | None, fuente, parser, clien
         log=log,
     )
     validador = ValidadorOrdenes(actuador, **cfg["ordenes"]) if actuador else None
-    return Puente(nodo, equipo, fuente, parser, cola, conexion, validador, actuador,
-                  cfg["serie"]["sin_datos_s"], simulado, log)
+    return Puente(nodo, equipo, fuente, parser, cola, conexion, validador, actuador=actuador,
+                  sin_datos_s=cfg["serie"]["sin_datos_s"], latido_s=cfg["serie"]["latido_s"],
+                  simulado=simulado, log=log)
 
 
 def main(argv=None) -> None:

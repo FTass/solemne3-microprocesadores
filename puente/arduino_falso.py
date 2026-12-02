@@ -1,8 +1,9 @@
 """Arduino falso para probar el puente sin hardware (solo para pruebas).
 
 Se conecta al otro extremo de un par de pty creado con socat y se porta como el firmware:
-manda la trama CSV del Arduino A cada 2 s y, si es el nodo con LED, aplica las órdenes y
-reporta el estado. Cada 10 tramas manda una humedad "nan" para probar el descarte.
+manda la trama del Arduino cada 2 s y, si es el nodo con LED, aplica las órdenes, contesta cada
+latido con el estado del LED y lo apaga si pasan 60 s sin orden ni latido (modo seguro).
+Cada 10 tramas manda una humedad inválida para probar el descarte.
 
     socat pty,raw,echo=0,link=/tmp/tty_puente pty,raw,echo=0,link=/tmp/tty_arduino &
     python -m puente.arduino_falso --puerto /tmp/tty_arduino --nodo n2
@@ -18,6 +19,8 @@ import time
 
 import serial
 
+MODO_SEGURO_S = 60  # sin orden válida ni latido durante este tiempo, el LED se apaga
+
 
 def main(argv=None) -> None:
     parser = argparse.ArgumentParser(description="Arduino falso sobre un puerto virtual")
@@ -27,12 +30,22 @@ def main(argv=None) -> None:
     args = parser.parse_args(argv)
 
     puerto = serial.Serial(args.puerto, 9600, timeout=0.1)
+    tiene_led = args.nodo == "n2"
     temp, hum = 23.4, 51.8
     tramas, proxima = 0, time.monotonic()
-    ultimo_id, led_id, led_hasta = None, None, 0.0
+    ultimo_id, ultimo_contacto = None, time.monotonic()
+    led = {"estado": "apagado", "id": "", "hasta": 0.0}
 
-    def reportar(estado, id_orden, restante):
-        puerto.write((json.dumps({"led": estado, "id": id_orden, "restante_s": restante}) + "\n").encode())
+    def reportar():
+        restante = max(0, round(led["hasta"] - time.monotonic())) if led["estado"] == "encendido" else 0
+        puerto.write((json.dumps({"led": led["estado"], "id": led["id"], "restante_s": restante}) + "\n").encode())
+
+    def apagar(id_orden):
+        led.update(estado="apagado", id=id_orden, hasta=0.0)
+        reportar()
+
+    if tiene_led:
+        reportar()  # al arrancar, como el firmware: LED apagado
 
     while True:
         ahora = time.monotonic()
@@ -49,28 +62,34 @@ def main(argv=None) -> None:
                 linea = f"{temp:.2f},{humedad}"
             puerto.write((linea + "\n").encode())
 
-        if led_id and ahora >= led_hasta:  # terminó la duración: vuelve al estado seguro
-            reportar("apagado", led_id, 0)
-            led_id = None
+        if led["estado"] == "encendido" and ahora >= led["hasta"]:  # terminó la duración
+            apagar(led["id"])
+        if led["estado"] == "encendido" and ahora - ultimo_contacto >= MODO_SEGURO_S:
+            apagar("modo_seguro")
+            print("Modo seguro: LED apagado", flush=True)
 
         crudo = puerto.readline()
-        if not crudo:
+        if not crudo or not tiene_led:
             continue
         try:
-            orden = json.loads(crudo)
+            mensaje = json.loads(crudo)
         except ValueError:
             continue
-        if orden.get("ttl_s", 0) <= 0 or orden.get("id") == ultimo_id:
-            print("Orden descartada por el Arduino:", orden, flush=True)
+        if "latido" in mensaje:
+            ultimo_contacto = ahora
+            reportar()
+            print("Latido", flush=True)
             continue
-        ultimo_id = orden["id"]
-        if orden["accion"] == "encender":
-            led_id, led_hasta = orden["id"], ahora + orden["duracion_s"]
-            reportar("encendido", led_id, orden["duracion_s"])
+        if mensaje.get("ttl_s", 0) <= 0 or mensaje.get("id") == ultimo_id:
+            print("Orden descartada por el Arduino:", mensaje, flush=True)
+            continue
+        ultimo_id, ultimo_contacto = mensaje["id"], ahora
+        if mensaje["accion"] == "encender":
+            led.update(estado="encendido", id=mensaje["id"], hasta=ahora + mensaje["duracion_s"])
+            reportar()
         else:
-            led_id = None
-            reportar("apagado", orden["id"], 0)
-        print("Orden aplicada:", orden, flush=True)
+            apagar(mensaje["id"])
+        print("Orden aplicada:", mensaje, flush=True)
 
 
 if __name__ == "__main__":
