@@ -17,8 +17,7 @@ Publica el estado del nodo retenido, con Last Will. Si el nodo tiene LED, valida
 ```
 
 El mapeo de campos, los rangos de la hoja de datos de cada sensor y los límites de las órdenes están en
-`config.toml`. Las contraseñas van en el `.env`. La instalación, las pruebas y lo que falta según la
-rúbrica están en `broker/README.md`.
+`config.toml`. Las contraseñas van en el `.env`. Para levantar el broker, ver `broker/README.md`.
 
 Formato serie para el firmware del nodo con LED, una línea JSON por mensaje (detalle en `ordenes.py`):
 
