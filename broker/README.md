@@ -101,41 +101,58 @@ de `socat` con el formato real del Arduino A, y el puente real (sin simulador).
   y publica `offline` él mismo, porque sigue conectado al broker. Si el puente muere, el broker publica
   el Last Will: al instante si se cae el proceso, o a los ~22 s (1,5 × keepalive de 15 s) si se corta la red.
 
-## Qué falta según la rúbrica
+## Estado del proyecto según la rúbrica (2 de diciembre de 2026)
 
-### Para cerrar el punto 1, con hardware
+### Hecho
 
-- **Raspberry:** conectar el Arduino A. Hoy no está conectado y no hay captura corriendo. Después,
-  instalar `paho-mqtt` y probar `--nodo n1`. La Raspberry no tiene Mosquitto instalado.
-- **PC del equipo:** conectar el Arduino B con su firmware y probar `--nodo n2`.
-- **Pruebas 1, 3 y 5 en vivo,** con tiempos medidos y capturas para el informe.
+- **Redes y MQTT (Emilio):** las 8 tareas de este README, probadas sin hardware.
+- **Datos y modelo (Pancho):** el modelo predictivo con compuerta contra la persistencia y su workflow de entrenamiento.
+- **Agente (Tomás):** el agente por reglas, la carpeta de Google Drive con el Apps Script (probada y funcionando),
+  el consumidor del líder (`puente/consumir_decision.py`) y el workflow del agente. Todo está en `main`.
+
+### Lo que le falta a Emilio
+
+- **Arduino B (nodo n2), circuito y firmware:**
+  - un Uno con un DHT11 y el LED integrado;
+  - firmware en `firmware/nodo2/`, que manda JSON por serie cada 2 s y descarta las lecturas inválidas;
+  - aplica las órdenes del LED, descarta las vencidas y las repetidas, y reporta el estado del LED;
+  - bucle con `millis()` y modo seguro a los 60 s.
+- **Puente:**
+  - mandar un latido por serie al nodo con LED, para que el firmware pueda entrar en modo seguro;
+  - cambiar `formato` de n2 a `json` en `puente/config.toml`.
+- **Con hardware:** probar n1 en la Raspberry, con Pancho, y n2 en el PC. Después, hacer en vivo las pruebas de caos 1, 3 y 5, con tiempos medidos para el informe.
 - **Opcional:** TLS en Mosquitto da +2 de bonificación.
 
-### Del resto del equipo
+### Lo que falta del resto del proyecto
 
-- **Firmware (15):** `firmware/` está vacío. El nodo con LED tiene que aplicar las órdenes con el formato
-  serie de `puente/ordenes.py`, reportar el estado del LED, descartar órdenes vencidas (`ttl_s <= 0`) o
-  repetidas, usar `millis()` y tener el modo seguro de 60 s. Para el latido que recibe el nodo hay que
-  acordar un formato serie: el puente todavía no manda ninguno.
-- **Clúster (15):**
-  - Bridge de Mosquitto entre la Raspberry y el PC para `micro/eq07/#`. Necesita su propio usuario en `broker/acl`.
-  - Elección de líder con el latido en `cluster/lider`. El usuario `lider` ya tiene el permiso.
-  - Dejar el broker y los puentes como servicio en las dos máquinas.
-  - Pruebas 2 y 4.
+- **Firmware del nodo 1 (Arduino A, en la Raspberry):**
+  - Hoy manda CSV, y la pauta pide JSON por serie, un bucle con `millis()` y descartar las lecturas inválidas.
+  - El puente acepta los dos formatos (`formato` en `puente/config.toml`).
+  - El `.ino` no está en el repo, y hoy el Arduino A no está conectado a la Raspberry.
+- **Clúster y redundancia (15):**
+  - Bridge entre los dos Mosquitto para `micro/eq07/#`. Necesita su propio usuario en `broker/acl`.
+  - Elección de líder con un latido retenido cada 5 s en `cluster/lider`. El usuario `lider` ya tiene permiso.
+  - Mosquitto y los puentes como servicio en la Raspberry y en el PC. La Raspberry todavía no tiene Mosquitto.
+  - Pruebas 2 y 4, con tiempos medidos.
 - **Backend y frontend (15):** está todo pendiente.
-  - API, SQLite y dashboard.
-  - Suscribirse con el usuario `backend`.
-  - Mandar las órdenes manuales con `"origen": "manual"`.
-  - Workflow de pruebas en CI.
-- **Datos y modelo (15):** Pancho cerró el ML. La subida real del dataset a Hugging Face sigue sin probarse
-  (ver `puente/README.md`).
-- **Agente (15):** Tomás cerró el agente, Drive y su workflow.
+  - API con las 6 rutas y SQLite.
+  - Suscripción con el usuario `backend`.
+  - Órdenes manuales con `"origen": "manual"`.
+  - Dashboard con avisos de sistema degradado.
+  - Pruebas de 3 rutas en GitHub Actions.
+- **Datos y modelo:** falta verificar en vivo la exportación automática a Hugging Face (según `puente/README.md`,
+  la subida real no se ha probado) y que el líder descargue y valide `model.json`.
+- **Agente:**
   - En el líder, `puente/consumir_decision.py` debe correr con `MQTT_USERNAME=agente`.
-  - En `politicas.json` y `agente.md` todavía dice `eqXX`.
-  - Pruebas 6 y 7.
+  - Cambiar `eqXX` por `eq07` en `politicas.json` y `agente.md`.
+  - Pruebas 6 y 7 en la demo.
+- **Análisis y defensa (10):**
+  - El informe responde las 7 preguntas con datos propios.
+  - La 5 (QoS) está resuelta en `broker/topicos.md`.
+  - La 6 (cuándo discrepan dos lecturas) aplica directo a nosotros: n1 y n2 miden temperatura y humedad con el mismo DHT11, cuya precisión es ±2 °C y ±5 %RH.
 - **GitHub y entregables:**
-  - Agregar a `.env.example` las variables `MQTT_PASS_*` y cambiar `EQUIPO_ID=eq07`.
+  - `.env.example` con las variables `MQTT_PASS_*` y `EQUIPO_ID=eq07`.
   - Tercer workflow: pruebas.
-  - README raíz con la arquitectura, la instalación, los tópicos (puede enlazar `broker/topicos.md`), las credenciales sin valores y las herramientas de IA usadas, que la pauta exige declarar.
-  - `docs/ficha.md`, el diagrama, el informe en PDF y el video.
+  - README raíz con la arquitectura, la instalación, los tópicos, las credenciales sin valores y las herramientas de IA usadas, que la pauta exige declarar.
+  - `docs/ficha.md`, el diagrama, el informe en PDF (máximo 6 páginas) y el video (máximo 5 min).
   - Tag `v1.0`.
