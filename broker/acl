@@ -1,0 +1,32 @@
+# ACL del equipo 07: cada usuario puede hacer solo lo que su rol necesita.
+#
+# Mosquitto niega todo lo que no aparece aquí. Un usuario lee un tópico solo si tiene
+# una línea "topic read" o "topic readwrite" que lo cubra; no hace falta prohibir nada.
+
+# Nodo n1 (Arduino A en la Raspberry, solo sensores): publica su telemetría y su estado.
+user nodo_n1
+topic write micro/eq07/nodo/n1/telemetria
+topic write micro/eq07/nodo/n1/estado
+
+# Nodo n2 (Arduino B en el PC, sensores + LED): además lee las órdenes del LED y publica su estado.
+# Es el único nodo que puede leer actuador/led/cmd.
+user nodo_n2
+topic write micro/eq07/nodo/n2/telemetria
+topic write micro/eq07/nodo/n2/estado
+topic read micro/eq07/actuador/led/cmd
+topic write micro/eq07/actuador/led/estado
+
+# Backend: lee todo el árbol del equipo y publica órdenes manuales.
+user backend
+topic read micro/eq07/#
+topic write micro/eq07/actuador/led/cmd
+
+# Agente (puente del líder): solo escribe la orden y la decisión.
+# No tiene ninguna línea "read": por eso no puede leer la telemetría ni ningún otro tópico.
+user agente
+topic write micro/eq07/actuador/led/cmd
+topic write micro/eq07/agente/decision
+
+# Líder: publica el latido y lo lee, porque el respaldo necesita saber si el líder sigue vivo.
+user lider
+topic readwrite micro/eq07/cluster/lider

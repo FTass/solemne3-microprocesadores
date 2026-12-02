@@ -1,0 +1,54 @@
+# Configuración del puente serie → MQTT (equipo 07).
+# Aquí no van contraseñas: cada nodo lee la suya del .env, en la variable que indica "clave_env".
+
+equipo = "eq07"              # EQUIPO_ID del .env tiene prioridad
+
+[mqtt]
+host = "localhost"           # MQTT_BROKER_HOST o --broker tienen prioridad
+puerto = 1883                # MQTT_BROKER_PORT tiene prioridad
+keepalive_s = 15             # si el puente muere sin avisar, el broker publica el Last Will en ~1,5 × keepalive
+
+[cola]
+carpeta = "datos"            # relativa a puente/; ahí quedan las bases SQLite (git las ignora)
+
+[serie]
+sin_datos_s = 10             # sin líneas del Arduino durante este tiempo → nodo offline (manda cada ~2 s)
+reintento_s = 2              # pausa entre intentos de abrir el puerto
+
+# Rangos válidos según la hoja de datos de cada sensor. Una lectura NaN o fuera de rango se descarta.
+[rangos]
+temp_C = [0, 50]             # DHT11
+hum_pct = [20, 90]           # DHT11
+luz_lux = [0, 65535]         # BH1750
+dist_cm = [2, 400]           # HC-SR04 (el Arduino manda -1 cuando no recibe eco)
+bpm = [0, 240]               # sensor de pulso: la librería ignora latidos a menos de 250 ms
+movimiento = [0, 1]          # PIR, salida digital
+
+# Lo que acepta el nodo con actuador. Las duraciones son las de agente/drive_templates/politicas.json.
+[ordenes]
+acciones = ["encender", "apagar"]
+origenes = ["agente", "manual"]
+duracion_s = [10, 300]
+vigencia_max_s = 600         # se rechaza una orden que vence más lejos que esto
+
+# Un bloque por nodo.
+# campos: con formato "csv", los nombres en el orden en que llegan; con "json", {clave_del_arduino = "variable"}.
+[nodos.n1]                   # Arduino A en la Raspberry: solo sensores
+usuario = "nodo_n1"
+clave_env = "MQTT_PASS_NODO_N1"
+puerto_serie = "auto"        # primer puerto USB que aparezca, o una ruta fija (/dev/ttyUSB0, COM3)
+baudios = 9600
+formato = "csv"
+campos = ["temp_C", "hum_pct", "luz_lux", "dist_cm", "bpm", "movimiento"]
+actuador = ""
+columnas_simulador = ["temp_C", "hum_pct", "luz_lux", "dist_cm", "bpm", "movimiento"]
+
+[nodos.n2]                   # Arduino B en el PC: DHT11 + LED, con el mismo formato que el A
+usuario = "nodo_n2"
+clave_env = "MQTT_PASS_NODO_N2"
+puerto_serie = "auto"
+baudios = 9600
+formato = "csv"
+campos = ["temp_C", "hum_pct"]
+actuador = "led"
+columnas_simulador = ["temp_C", "hum_pct"]

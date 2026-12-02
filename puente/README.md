@@ -1,6 +1,31 @@
 # Puente
 
-Pendiente: comunicación serial, publicación MQTT, cola local, liderazgo y comunicación con servicios externos. `soleme_captura.py` no estaba disponible en el repositorio recibido para reutilizarlo como base.
+Pendiente: liderazgo (latido en `cluster/lider`).
+
+## Puente serie → MQTT (`soleme_captura.py`)
+
+Adaptado del `soleme_captura.py` de la Solemne 2. Lee las tramas del Arduino por USB, descarta las lecturas
+NaN o fuera de rango, agrega `ts` (UTC) y `seq`, guarda cada mensaje en una cola SQLite y lo publica
+en `micro/eq07/nodo/{id}/telemetria` con QoS 1. Si el broker no responde, reenvía en orden al volver.
+Publica el estado del nodo retenido, con Last Will. Si el nodo tiene LED, valida las órdenes de
+`actuador/led/cmd` antes de mandarlas al Arduino.
+
+```bash
+.venv/bin/python -m puente.soleme_captura --nodo n1            # Arduino A en la Raspberry
+.venv/bin/python -m puente.soleme_captura --nodo n2            # Arduino B en el PC
+.venv/bin/python -m puente.simulador                           # n1 y n2 desde el CSV histórico
+```
+
+El mapeo de campos, los rangos de la hoja de datos de cada sensor y los límites de las órdenes están en
+`config.toml`. Las contraseñas van en el `.env`. La instalación, las pruebas y lo que falta según la
+rúbrica están en `broker/README.md`.
+
+Formato serie para el firmware del nodo con LED, una línea JSON por mensaje (detalle en `ordenes.py`):
+
+- PC → Arduino: `{"id":"eq07-20261201T1016","accion":"encender","duracion_s":120,"ttl_s":284}`.
+  El Arduino la descarta si `ttl_s <= 0` o si el `id` es igual al de la última orden que aplicó.
+- Arduino → PC: `{"led":"encendido","id":"eq07-20261201T1016","restante_s":120}`, cada vez que cambia.
+- Telemetría del Arduino B: `temperatura,humedad`, igual que los dos primeros campos del Arduino A.
 
 ## Exportación del dataset a Hugging Face (`export_dataset.py`)
 
