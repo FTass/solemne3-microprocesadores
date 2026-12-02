@@ -47,3 +47,6 @@ puente/publicaciones.jsonl
 agente/cache_local/
 agente/salida/
 agente.log
+
+# Contraseñas de Mosquitto generadas desde .env
+broker/passwd
