@@ -42,9 +42,9 @@ usuario = "nodo_n1"
 clave_env = "MQTT_PASS_NODO_N1"
 puerto_serie = "auto"        # primer puerto USB que aparezca, o una ruta fija (/dev/ttyUSB0, COM3)
 baudios = 9600
-formato = "csv"
-campos = ["temp_C", "hum_pct", "luz_lux", "dist_cm", "bpm", "movimiento"]
-actuador = ""
+formato = "json"
+campos = { temp_C = "temp_C", hum_pct = "hum_pct", luz_lux = "luz_lux", dist_cm = "dist_cm", bpm = "bpm", movimiento = "movimiento" }
+actuador = "led"
 columnas_simulador = ["temp_C", "hum_pct", "luz_lux", "dist_cm", "bpm", "movimiento"]
 
 [nodos.n2]                   # Arduino B en el PC: DHT11 + LED; manda JSON, como pide la pauta
@@ -54,5 +54,5 @@ puerto_serie = "auto"
 baudios = 9600
 formato = "json"
 campos = { temp_C = "temp_C", hum_pct = "hum_pct" }
-actuador = "led"
+actuador = ""
 columnas_simulador = ["temp_C", "hum_pct"]

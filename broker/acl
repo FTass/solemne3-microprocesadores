@@ -7,14 +7,12 @@
 user nodo_n1
 topic write micro/eq07/nodo/n1/telemetria
 topic write micro/eq07/nodo/n1/estado
+topic read micro/eq07/actuador/led/cmd
+topic write micro/eq07/actuador/led/estado
 
-# Nodo n2 (Arduino B en el PC, sensores + LED): además lee las órdenes del LED y publica su estado.
-# Es el único nodo que puede leer actuador/led/cmd.
 user nodo_n2
 topic write micro/eq07/nodo/n2/telemetria
 topic write micro/eq07/nodo/n2/estado
-topic read micro/eq07/actuador/led/cmd
-topic write micro/eq07/actuador/led/estado
 
 # Backend: lee todo el árbol del equipo y publica órdenes manuales.
 user backend
