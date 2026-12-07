@@ -1,6 +1,29 @@
 # Puente
 
-Pendiente: liderazgo (latido en `cluster/lider`).
+## Clúster, elección de líder y modo degradado (`lider.py`)
+
+Coordina el liderazgo entre la Raspberry Pi (`raspi`, prioridad `100`) y el PC (`pc`, prioridad `50`) sobre el tópico retenido `micro/eq07/cluster/lider` (QoS 1, TLS):
+
+- El líder emite un latido retenido cada **5 s**.
+- Si el respaldo pasa **15 s** sin recibir latidos nuevos, incrementa `termino` y asume automáticamente (< 30 s en la Prueba de Caos 2).
+- **Reincorporación y anti-split-brain:** al volver tras una caída, la máquina arranca en observación y queda como respaldo si ya hay un líder sano; si una partición temporal del bridge generó dos líderes, al reconectar desempatan de forma determinista por `(termino, prioridad, maquina_id)` y el de menor rango cede de inmediato.
+- **Modo degradado:** observa `micro/eq07/nodo/+/estado` y la conexión con el broker local para reportar si algún nodo (`n1`/`n2`) está `offline` o sin reporte.
+- Persiste el estado local en `puente/datos/estado_lider.json`, consultado automáticamente por `export_dataset.py` y `consumir_decision.py` mediante `crear_verificador_lider()`.
+
+```bash
+.venv/bin/python -m puente.lider --maquina raspi    # en la Raspberry Pi
+.venv/bin/python -m puente.lider --maquina pc       # en el PC de respaldo
+```
+
+### Servicios para Raspberry Pi y PC (`puente/servicios/`)
+
+- Plantillas `systemd`: `eq07-puente@.service`, `eq07-lider.service`, `eq07-exportador.service`, `eq07-consumidor-agente.service`.
+- Instalador rápido en Linux/Raspberry Pi:
+  ```bash
+  puente/servicios/instalar_servicios.sh --rol raspi --dry-run   # previsualizar
+  sudo puente/servicios/instalar_servicios.sh --rol raspi        # instalar y activar (o --rol pc)
+  ```
+- Arranque local en PC sin `systemd`: `puente/servicios/iniciar_pc_local.sh [--simulado]`.
 
 ## Puente serie → MQTT (`soleme_captura.py`)
 
@@ -37,7 +60,7 @@ La máquina líder sube cada 10 minutos un CSV con las lecturas nuevas a un repo
 Interfaces que deben completar otros integrantes (aquí no se implementan):
 
 - **Fuente de lecturas** (backend/SQLite): un objeto con `lecturas_desde(ts) -> list[dict]` que devuelva las lecturas posteriores a `ts`. Mientras tanto se usa `FuenteCSV`.
-- **Liderazgo** (clúster): una función `() -> bool`. Mientras tanto se usa `lider_por_entorno` (`PUENTE_ES_LIDER=1`).
+- **Liderazgo** (clúster): conectado a `puente.lider.crear_verificador_lider()` (lee `puente/datos/estado_lider.json`, con fallback `PUENTE_ES_LIDER=1` si `puente.lider` no está corriendo).
 
 ```bash
 # Prueba local, sin publicar nada:

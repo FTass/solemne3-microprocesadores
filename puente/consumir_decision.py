@@ -35,7 +35,7 @@ from agente.drive_client import (
 )
 from agente.memoria import asegurar_utc, iso_utc, parsear_iso
 from agente.reglas import validar_orden_para_ejecucion
-from puente.export_dataset import lider_por_entorno
+from puente.lider import crear_verificador_lider
 
 log = logging.getLogger("consumir_decision")
 ESTADO_DEFECTO = Path("puente/estado_decision.json")
@@ -65,7 +65,7 @@ class PublicadorLocal:
 
 
 class PublicadorPahoMQTT:
-    """Publicador MQTT usando `paho-mqtt` con credenciales desde variables de entorno."""
+    """Publicador MQTT usando `paho-mqtt` con credenciales y TLS opcional desde el entorno."""
 
     def __init__(
         self,
@@ -73,12 +73,21 @@ class PublicadorPahoMQTT:
         port: int | None = None,
         username: str | None = None,
         password: str | None = None,
+        ca_certs: str | Path | None = None,
         timeout: float = 10.0,
     ):
         self.host = host or os.environ.get("MQTT_BROKER_HOST", "localhost")
         self.port = int(port or os.environ.get("MQTT_BROKER_PORT", "1883"))
-        self.username = username if username is not None else (os.environ.get("MQTT_USERNAME") or None)
-        self.password = password if password is not None else (os.environ.get("MQTT_PASSWORD") or None)
+        if username is not None:
+            self.username = username
+        else:
+            self.username = os.environ.get("MQTT_USERNAME") or ("agente" if os.environ.get("MQTT_PASS_AGENTE") else None)
+        if password is not None:
+            self.password = password
+        else:
+            self.password = os.environ.get("MQTT_PASSWORD") or os.environ.get("MQTT_PASS_AGENTE") or None
+        ca_env = os.environ.get("MQTT_CA_CERT")
+        self.ca_certs = str(ca_certs) if ca_certs is not None else (ca_env or None)
         self.timeout = timeout
 
     def publicar(self, topic: str, payload: dict, qos: int = 1, retain: bool = False) -> None:
@@ -87,6 +96,7 @@ class PublicadorPahoMQTT:
         auth = None
         if self.username:
             auth = {"username": self.username, "password": self.password or ""}
+        tls = {"ca_certs": self.ca_certs} if self.ca_certs else None
         publish.single(
             topic=topic,
             payload=json.dumps(payload, ensure_ascii=False),
@@ -95,6 +105,7 @@ class PublicadorPahoMQTT:
             hostname=self.host,
             port=self.port,
             auth=auth,
+            tls=tls,
             keepalive=int(self.timeout),
         )
 
@@ -289,6 +300,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--cache-dir", default=str(DIR_CACHE_DEFECTO))
     parser.add_argument("--estado", default=str(ESTADO_DEFECTO))
+    parser.add_argument("--estado-lider", help="Ruta al estado_lider.json mantenido por puente.lider")
     parser.add_argument("--intervalo", type=int, default=INTERVALO_DEFECTO_S)
     parser.add_argument("--equipo", default=os.environ.get("EQUIPO_ID"))
     parser.add_argument("--una-vez", action="store_true")
@@ -316,7 +328,7 @@ def main(argv: list[str] | None = None) -> int:
 
     cliente = None if args.solo_local else crear_cliente_desde_entorno()
     almacen = AlmacenAgente(cliente_remoto=cliente, cache_dir=args.cache_dir)
-    es_lider = (lambda: True) if args.forzar_lider else lider_por_entorno
+    es_lider = (lambda: True) if args.forzar_lider else crear_verificador_lider(args.estado_lider)
     publicador: PublicadorMQTT = (
         PublicadorLocal(args.publicador_local) if args.publicador_local else PublicadorPahoMQTT()
     )

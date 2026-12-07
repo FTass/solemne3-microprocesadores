@@ -34,6 +34,7 @@ from typing import Callable, Protocol
 import pandas as pd
 
 from modelo.features import COLUMNAS
+from puente.lider import crear_verificador_lider
 
 log = logging.getLogger("export_dataset")
 FORMATO_TS = "%Y-%m-%dT%H:%M:%S"
@@ -172,6 +173,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--fuente-csv", required=True, help="Provisional hasta disponer de la base SQLite")
     p.add_argument("--destino-local", help="Escribe en este directorio en vez de Hugging Face")
     p.add_argument("--estado", default="puente/estado_exportacion.json")
+    p.add_argument("--estado-lider", help="Ruta al estado_lider.json mantenido por puente.lider")
     p.add_argument("--intervalo", type=int, default=INTERVALO_S)
     p.add_argument("--una-vez", action="store_true")
     p.add_argument("--forzar-lider", action="store_true", help="Solo para pruebas locales")
@@ -188,7 +190,7 @@ def main(argv: list[str] | None = None) -> int:
             print("Configure HF_DATASET_REPO y HF_TOKEN, o use --destino-local", file=sys.stderr)
             return 2
         destino = DestinoHF(repo, token)
-    es_lider = (lambda: True) if a.forzar_lider else lider_por_entorno
+    es_lider = (lambda: True) if a.forzar_lider else crear_verificador_lider(a.estado_lider)
     fuente = FuenteCSV(a.fuente_csv)
     if a.una_vez:
         print(json.dumps(exportar_una_vez(fuente, es_lider, destino, a.estado), ensure_ascii=False))

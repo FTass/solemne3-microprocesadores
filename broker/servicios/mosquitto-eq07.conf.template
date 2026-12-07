@@ -1,0 +1,30 @@
+# Configuración de Mosquitto como servicio systemd (/etc/mosquitto/conf.d/eq07.conf).
+# Usar en Raspberry Pi y PC (Linux). No repetir persistence_location ni log_dest
+# porque /etc/mosquitto/mosquitto.conf ya los define.
+#
+# Pasos previos en cada máquina:
+#   sudo mkdir -p /etc/mosquitto/certs
+#   sudo cp broker/acl /etc/mosquitto/eq07.acl
+#   sudo cp broker/passwd /etc/mosquitto/eq07.passwd
+#   sudo cp broker/certs/ca.crt broker/certs/servidor.crt broker/certs/servidor.key /etc/mosquitto/certs/
+#   sudo chown mosquitto:mosquitto /etc/mosquitto/eq07.acl /etc/mosquitto/eq07.passwd /etc/mosquitto/certs/servidor.key
+#   sudo chmod 600 /etc/mosquitto/eq07.acl /etc/mosquitto/eq07.passwd /etc/mosquitto/certs/servidor.key
+#   sudo chmod 644 /etc/mosquitto/certs/ca.crt /etc/mosquitto/certs/servidor.crt
+#
+# En la máquina PC (solo en un lado), además generar el bridge con:
+#   broker/configurar_bridge.sh --ca /etc/mosquitto/certs/ca.crt --salida /tmp/eq07-bridge.conf
+#   sudo mv /tmp/eq07-bridge.conf /etc/mosquitto/conf.d/eq07-bridge.conf
+#   sudo chown mosquitto:mosquitto /etc/mosquitto/conf.d/eq07-bridge.conf
+#   sudo chmod 600 /etc/mosquitto/conf.d/eq07-bridge.conf
+
+listener 1883
+allow_anonymous false
+
+password_file /etc/mosquitto/eq07.passwd
+acl_file /etc/mosquitto/eq07.acl
+persistence true
+
+listener 8883
+cafile /etc/mosquitto/certs/ca.crt
+certfile /etc/mosquitto/certs/servidor.crt
+keyfile /etc/mosquitto/certs/servidor.key

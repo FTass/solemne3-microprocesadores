@@ -3,13 +3,14 @@
 # Mosquitto niega todo lo que no aparece aquí. Un usuario lee un tópico solo si tiene
 # una línea "topic read" o "topic readwrite" que lo cubra; no hace falta prohibir nada.
 
-# Nodo n1 (Arduino A en la Raspberry, solo sensores): publica su telemetría y su estado.
+# Nodo n1 (Arduino A en la Raspberry, sensores + actuador LED): publica telemetría/estado y recibe órdenes.
 user nodo_n1
 topic write micro/eq07/nodo/n1/telemetria
 topic write micro/eq07/nodo/n1/estado
 topic read micro/eq07/actuador/led/cmd
 topic write micro/eq07/actuador/led/estado
 
+# Nodo n2 (Arduino B en el PC, solo sensores): publica su telemetría y su estado.
 user nodo_n2
 topic write micro/eq07/nodo/n2/telemetria
 topic write micro/eq07/nodo/n2/estado
@@ -25,6 +26,11 @@ user agente
 topic write micro/eq07/actuador/led/cmd
 topic write micro/eq07/agente/decision
 
-# Líder: publica el latido y lo lee, porque el respaldo necesita saber si el líder sigue vivo.
+# Líder: publica y lee el latido del clúster, y observa el estado de los nodos para modo degradado.
 user lider
 topic readwrite micro/eq07/cluster/lider
+topic read micro/eq07/nodo/+/estado
+
+# Bridge entre Mosquitto del PC y de la Raspberry: replica bidireccionalmente solo el árbol del equipo.
+user bridge
+topic readwrite micro/eq07/#
