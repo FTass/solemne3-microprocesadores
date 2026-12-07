@@ -1,0 +1,29 @@
+# Plantilla de bridge Mosquitto para sincronizar dos brokers (PC -> Raspberry Pi).
+# Se configura en UN SOLO lado (normalmente el PC hacia la Raspberry) para evitar bucles.
+# Genera broker/bridge.conf (ignorado por git) con: broker/configurar_bridge.sh
+# Nunca escribas contraseñas reales en este archivo.
+
+connection __EQUIPO_ID__-bridge
+address __BRIDGE_REMOTE_HOST__:__BRIDGE_REMOTE_PORT__
+
+# Replica bidireccionalmente todo el árbol del equipo con QoS 1.
+topic micro/__EQUIPO_ID__/# both 1
+
+# Autenticación dedicada de mínimo privilegio (definida en broker/acl).
+remote_username bridge
+remote_password __MQTT_PASS_BRIDGE__
+remote_clientid __EQUIPO_ID__-bridge-__CLUSTER_MAQUINA_ID__
+
+# Evita rebotes de mensajes al broker origen y mantiene suscripciones durante cortes.
+try_private true
+cleansession false
+bridge_protocol_version mqttv311
+
+# Evita publicar en $SYS (bloqueado por nuestra ACL de mínimo privilegio).
+notifications false
+
+# Detección rápida de caída y reconexión automática del enlace entre brokers.
+keepalive_interval 15
+restart_timeout 5
+
+__TLS_BLOCK__

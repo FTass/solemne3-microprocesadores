@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Genera broker/passwd (contraseñas cifradas de Mosquitto) a partir del .env.
-# Es idempotente: cada vez reescribe el archivo completo con los mismos 5 usuarios.
+# Es idempotente: cada vez reescribe el archivo completo con los mismos 6 usuarios.
 # Uso: broker/crear_usuarios.sh [ruta del .env]   (por defecto, el .env de la raíz del repo)
 set -euo pipefail
 
@@ -10,7 +10,7 @@ SALIDA="$DIR/passwd"
 TMP="$SALIDA.tmp"   # *.tmp está en .gitignore
 
 # usuario:variable del .env que guarda su contraseña
-USUARIOS="nodo_n1:MQTT_PASS_NODO_N1 nodo_n2:MQTT_PASS_NODO_N2 backend:MQTT_PASS_BACKEND agente:MQTT_PASS_AGENTE lider:MQTT_PASS_LIDER"
+USUARIOS="nodo_n1:MQTT_PASS_NODO_N1 nodo_n2:MQTT_PASS_NODO_N2 backend:MQTT_PASS_BACKEND agente:MQTT_PASS_AGENTE lider:MQTT_PASS_LIDER bridge:MQTT_PASS_BRIDGE"
 
 [ -f "$ENV_FILE" ] || { echo "No existe $ENV_FILE" >&2; exit 1; }
 

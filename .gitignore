@@ -51,5 +51,13 @@ agente.log
 # Contraseñas de Mosquitto generadas desde .env
 broker/passwd
 
+# Configuración de bridge generada desde .env (contiene remote_password) y archivos temporales de prueba
+broker/bridge.conf
+broker/mosquitto_con_bridge.conf
+broker/pruebas_local/
+
 # Certificados y llaves TLS de Mosquitto (crear_certificados.sh)
 broker/certs/
+
+# Estado y bases locales del puente (colas SQLite y estado de liderazgo)
+puente/datos/

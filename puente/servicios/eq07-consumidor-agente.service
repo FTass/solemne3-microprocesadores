@@ -1,0 +1,16 @@
+[Unit]
+Description=Equipo 07 - Consumidor de decisiones del agente desde Drive (solo líder)
+After=network-online.target eq07-lider.service mosquitto.service
+Wants=network-online.target eq07-lider.service mosquitto.service
+
+[Service]
+Type=simple
+User=__USUARIO__
+WorkingDirectory=__RUTA_REPO__
+EnvironmentFile=__RUTA_REPO__/.env
+ExecStart=__RUTA_REPO__/.venv/bin/python -m puente.consumir_decision --intervalo 30
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

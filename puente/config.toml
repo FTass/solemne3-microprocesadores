@@ -12,7 +12,20 @@ ca = "broker/certs/ca.crt"   # CA que firmó el certificado del broker, relativa
 keepalive_s = 15             # si el puente muere sin avisar, el broker publica el Last Will en ~1,5 × keepalive
 
 [cola]
-carpeta = "datos"            # relativa a puente/; ahí quedan las bases SQLite (git las ignora)
+carpeta = "datos"            # relativa a puente/; ahí quedan las bases SQLite y el estado de liderazgo (git las ignora)
+
+[cluster]
+usuario = "lider"
+clave_env = "MQTT_PASS_LIDER"
+intervalo_latido_s = 5       # latido retenido del líder cada 5 s (rúbrica)
+timeout_lider_s = 15         # failover automático tras 15 s sin latido (rúbrica)
+gracia_nodos_s = 15          # tiempo inicial antes de marcar un nodo sin reporte como degradado
+nodos_esperados = ["n1", "n2"]
+archivo_estado = "datos/estado_lider.json"   # relativo a puente/
+
+[cluster.prioridades]
+raspi = 100
+pc = 50
 
 [serie]
 sin_datos_s = 10             # sin líneas del Arduino durante este tiempo → nodo offline (manda cada ~2 s)

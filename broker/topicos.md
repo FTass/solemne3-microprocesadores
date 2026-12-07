@@ -9,8 +9,8 @@
 | `micro/eq07/actuador/{nombre}/estado` | Nodo con el actuador | Backend | 1 | Sí |
 | `micro/eq07/agente/decision` | Puente del líder | Backend | 1 | No |
 
-Nodos: `n1` es el Arduino A, en la Raspberry, solo con sensores. `n2` es el Arduino B, en el PC, con el DHT11 y el LED.
-El único actuador es `led`, el LED integrado del Arduino B.
+Nodos: `n1` es el Arduino A, en la Raspberry, con los sensores y el actuador LED. `n2` es el Arduino B, en el PC, con el DHT11.
+El único actuador es `led`, el LED integrado del Arduino A (`n1`).
 
 ## Mensajes
 
@@ -63,9 +63,18 @@ El motivo de cada rechazo queda en el log del puente.
 Estado del actuador (`actuador/led/estado`, retenido). Lo reporta el Arduino y lo reenvía el puente:
 
 ```json
-{"actuador": "led", "estado": "encendido", "nodo": "n2", "ts": "2026-12-01T10:16:01Z",
+{"actuador": "led", "estado": "encendido", "nodo": "n1", "ts": "2026-12-01T10:16:01Z",
  "id": "eq07-20261201T1016", "restante_s": 120}
 ```
+
+Latido del líder (`cluster/lider`, retenido, QoS 1). Lo publica la máquina líder cada 5 s; si falta durante 15 s, el respaldo incrementa `termino` y asume:
+
+```json
+{"lider": "raspi", "prioridad": 100, "termino": 1, "seq": 42, "ts": "2026-12-01T10:16:05Z",
+ "degradado": false, "motivos_degradado": [], "nodos": {"n1": "online", "n2": "online"}}
+```
+
+Si un líder se detiene de forma ordenada (`SIGTERM`/`SIGINT`), publica una renuncia retenida (`"lider": null, "estado": "renuncia"`) para acelerar el relevo. Si falta algún nodo (`offline` o `sin_reporte`), el campo `"degradado"` pasa a `true` con el detalle en `"motivos_degradado"`.
 
 ## Por qué QoS 1
 
