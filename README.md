@@ -1,32 +1,40 @@
 # Solemne 3 de Microprocesadores
 
-Repositorio de preparación para el desarrollo grupal de la Solemne 3. Su objetivo inicial es organizar el trabajo y documentar los componentes pendientes; todavía no implementa firmware, servicios, MQTT ni agente. El componente de modelo predictivo ya está implementado en `modelo/`.
+Sistema IoT distribuido del equipo 07 para monitorear sensores, predecir la
+temperatura a 120 segundos y controlar el LED del nodo n1. El agente toma
+decisiones deterministas; los nodos y servicios se comunican mediante MQTT.
 
-## Estructura
+## Componentes
 
-- `.github/workflows/`: futura automatización de pruebas, entrenamiento y agente.
-- `firmware/nodo1/`, `firmware/nodo2/`: futuros programas para los Arduino UNO.
-- `puente/`: futura comunicación serial, MQTT y servicios externos.
-- `broker/`: futura configuración de Mosquitto.
-- `backend/`: futura API, persistencia y suscripción MQTT.
-- `frontend/`: futura integración del dashboard existente.
-- `modelo/`: predicción de temperatura a 120 s con compuerta contra persistencia (ver `modelo/README.md`).
-- `agente/`: futuras decisiones deterministas basadas en reglas.
-- `data/`: datasets históricos y ensayos, cuando estén disponibles.
-- `docs/`: ficha, arquitectura, informe técnico y evidencias.
+- `firmware/`: firmware Arduino disponible para el nodo n1.
+- `puente/`: comunicación serial, publicación MQTT, liderazgo y consumo de decisiones.
+- `broker/`: configuración Mosquitto, usuarios, ACL y certificados TLS.
+- `backend/`: API FastAPI, SQLite, suscripción MQTT y dashboard.
+- `frontend/`: interfaz estática servida por el backend.
+- `agente/` y `modelo/`: decisión por reglas y predicción de temperatura.
+- `data/` y `docs/`: datos y documentación del proyecto.
 
-## Estado inicial y recursos
+## Ejecutar localmente
 
-El repositorio recibido solo contenía este README. No se encontraron `soleme_captura.py`, datasets históricos ni ensayos de la Solemne 2 para trasladar; tampoco se copiaron archivos de modelo o workflows. Los recursos de la Solemne 2 deben incorporarse desde su repositorio de origen, sin modificarlos ni alterar los datos.
+1. Crea y configura `.env` a partir de `.env.example`. Define las credenciales
+   MQTT y un `API_TOKEN` para proteger el control manual.
+2. Instala dependencias e inicia el backend:
 
-Las carpetas documentan el alcance pendiente. El único workflow activo es el de entrenamiento del modelo; no hay implementaciones ficticias.
+   ```bash
+   python -m venv .venv
+   .venv/bin/pip install -r backend/requirements.txt -r puente/requirements.txt
+   .venv/bin/python -m backend
+   ```
+3. Abre <http://localhost:8000/> para el dashboard y
+   <http://localhost:8000/docs> para la API.
 
-## Restricciones de diseño
+Sin broker MQTT, la API y el dashboard pueden abrirse, pero no habrá telemetría
+en vivo ni órdenes físicas.
 
-- Usar la Raspberry Pi y un PC disponibles; no comprar hardware ni duplicar sensores.
-- Considerar dos Arduino UNO solo si se consigue prestado un segundo; el actuador propuesto es el LED integrado.
-- Priorizar redundancia de infraestructura, no redundancia sensorial.
-- Usar software libre y servicios gratuitos. El agente no usará LLM para decidir.
-- Reutilizar el dashboard existente cuando esté disponible y evitar la sobreingeniería.
+## Pruebas
 
-Las variables de configuración se describen en `.env.example`; no guardar credenciales reales en el repositorio.
+```bash
+.venv/bin/python -m pytest backend/tests -q
+```
+
+GitHub Actions ejecuta estas pruebas en `.github/workflows/backend.yml`.

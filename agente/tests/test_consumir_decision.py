@@ -26,6 +26,12 @@ def _orden_valida(ahora: datetime, dec_id: str = "eqXX-20261201T1016", accion: s
         "expira": iso_utc(ahora + timedelta(seconds=300)),
         "equipo": "eqXX",
         "modo_operacion": "reglas",
+        "prediccion": {
+            "estado": "ok",
+            "valor_actual": 25.0,
+            "valor_predicho": 27.8,
+            "horizonte_s": 120,
+        },
     }
 
 
@@ -62,6 +68,7 @@ def test_lider_valida_publica_y_evita_duplicados(tmp_path):
     assert pub.mensajes[0]["retain"] is False
     assert pub.mensajes[1]["topic"] == "micro/eqXX/agente/decision"
     assert pub.mensajes[1]["payload"]["aplicada"] is True
+    assert pub.mensajes[1]["payload"]["prediccion"]["valor_predicho"] == 27.8
 
     # Mismo id no se vuelve a publicar
     r2 = procesar_decision_una_vez(almacen, lambda: True, pub, ruta_estado=estado, ahora=ahora + timedelta(seconds=10))

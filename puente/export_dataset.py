@@ -5,14 +5,14 @@ nuevas desde la última exportación confirmada; el estado se actualiza solo
 después de una subida exitosa, por lo que un fallo se reintenta en el ciclo
 siguiente sin perder datos.
 
-Interfaces pendientes de otros integrantes (no implementadas aquí):
-- FuenteLecturas: la base SQLite del backend debe ofrecer `lecturas_desde(ts)`.
-- es_lider: el sistema de elección de líder debe ofrecer una función `() -> bool`.
-Mientras tanto se incluyen `FuenteCSV` (desarrollo/pruebas) y
-`lider_por_entorno` (variable PUENTE_ES_LIDER=1, provisional).
+Interfaces disponibles:
+- FuenteLecturas: `FuenteSQLite` usa la base SQLite del backend; `FuenteCSV` sirve para pruebas.
+- es_lider: usa el estado persistido por el proceso líder o el fallback `PUENTE_ES_LIDER=1`.
 
 Uso (desarrollo, sin publicar nada):
     python -m puente.export_dataset --fuente-csv data/ejemplo.csv --destino-local salida_export --una-vez
+Uso (SQLite del backend):
+    python -m puente.export_dataset --db backend/datos/backend.sqlite --destino-local salida_export --una-vez
 Uso (Hugging Face, requiere HF_TOKEN y HF_DATASET_REPO en el entorno):
     python -m puente.export_dataset --fuente-csv ... --intervalo 600
 """
@@ -33,6 +33,7 @@ from typing import Callable, Protocol
 
 import pandas as pd
 
+from backend.database import BaseDatos
 from modelo.features import COLUMNAS
 from puente.lider import crear_verificador_lider
 
@@ -63,6 +64,16 @@ class FuenteCSV:
         if desde is not None:
             df = df[df["timestamp"] > pd.Timestamp(desde)]
         return df.to_dict("records")
+
+
+class FuenteSQLite:
+    """Fuente de lecturas respaldada por la base SQLite del backend."""
+
+    def __init__(self, ruta: str | Path):
+        self.db = BaseDatos(ruta)
+
+    def lecturas_desde(self, desde: datetime | None) -> list[dict]:
+        return self.db.lecturas_desde(desde)
 
 
 def lider_por_entorno() -> bool:
@@ -170,7 +181,9 @@ def ejecutar_periodicamente(fuente, es_lider, destino, ruta_estado, intervalo_s:
 
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--fuente-csv", required=True, help="Provisional hasta disponer de la base SQLite")
+    fuente = p.add_mutually_exclusive_group(required=True)
+    fuente.add_argument("--fuente-csv", help="Lee lecturas desde un CSV")
+    fuente.add_argument("--db", help="Lee lecturas desde la base SQLite del backend")
     p.add_argument("--destino-local", help="Escribe en este directorio en vez de Hugging Face")
     p.add_argument("--estado", default="puente/estado_exportacion.json")
     p.add_argument("--estado-lider", help="Ruta al estado_lider.json mantenido por puente.lider")
@@ -191,7 +204,10 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         destino = DestinoHF(repo, token)
     es_lider = (lambda: True) if a.forzar_lider else crear_verificador_lider(a.estado_lider)
-    fuente = FuenteCSV(a.fuente_csv)
+    if a.db:
+        fuente = FuenteSQLite(a.db)
+    else:
+        fuente = FuenteCSV(a.fuente_csv)
     if a.una_vez:
         print(json.dumps(exportar_una_vez(fuente, es_lider, destino, a.estado), ensure_ascii=False))
         return 0

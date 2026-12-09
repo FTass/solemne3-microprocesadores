@@ -57,10 +57,10 @@ Formato serie para el firmware del nodo con LED, una línea JSON por mensaje (de
 
 La máquina líder sube cada 10 minutos un CSV con las lecturas nuevas a un repositorio de tipo *dataset* en Hugging Face (`lecturas/AAAA/MM/DD/lecturas_<inicio>_<fin>.csv`), con las mismas columnas que el dataset histórico. El estado (`estado_exportacion.json`) solo avanza después de una subida exitosa. Si una subida falla, esas lecturas se reintentan en el ciclo siguiente.
 
-Interfaces que deben completar otros integrantes (aquí no se implementan):
+Interfaces disponibles:
 
-- **Fuente de lecturas** (backend/SQLite): un objeto con `lecturas_desde(ts) -> list[dict]` que devuelva las lecturas posteriores a `ts`. Mientras tanto se usa `FuenteCSV`.
-- **Liderazgo** (clúster): conectado a `puente.lider.crear_verificador_lider()` (lee `puente/datos/estado_lider.json`, con fallback `PUENTE_ES_LIDER=1` si `puente.lider` no está corriendo).
+- **Fuente de lecturas**: `FuenteSQLite` usa `backend.BaseDatos.lecturas_desde(ts)`, mientras `FuenteCSV` permanece disponible para pruebas locales.
+- **Liderazgo**: conectado a `puente.lider.crear_verificador_lider()` (lee `puente/datos/estado_lider.json`, con fallback `PUENTE_ES_LIDER=1` si `puente.lider` no está corriendo).
 
 ```bash
 # Prueba local, sin publicar nada:
