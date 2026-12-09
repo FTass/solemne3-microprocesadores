@@ -67,7 +67,9 @@ class BaseDatos:
                     ts TEXT,
                     orden_id TEXT,
                     restante_s INTEGER NOT NULL DEFAULT 0,
-                    actualizado_ts TEXT NOT NULL
+                    actualizado_ts TEXT NOT NULL,
+                    simulado INTEGER NOT NULL DEFAULT 0,
+                    patron TEXT
                 );
 
                 CREATE TABLE IF NOT EXISTS decisiones_agente (
@@ -107,6 +109,26 @@ class BaseDatos:
                     ON decisiones_agente(recibido_ts);
                 """
             )
+            self._conexion.execute("BEGIN IMMEDIATE")
+            with self._conexion:
+                columnas = {columna["name"] for columna in self._conexion.execute("PRAGMA table_info(estados_actuadores)")}
+                if "simulado" not in columnas:
+                    self._conexion.execute(
+                        "ALTER TABLE estados_actuadores ADD COLUMN simulado INTEGER NOT NULL DEFAULT 0"
+                    )
+                if "patron" not in columnas:
+                    self._conexion.execute("ALTER TABLE estados_actuadores ADD COLUMN patron TEXT")
+            self._conexion.execute(
+                "CREATE INDEX IF NOT EXISTS idx_decisiones_id ON decisiones_agente(decision_id)"
+            )
+
+    def disponible(self) -> bool:
+        with self._lock:
+            try:
+                self._conexion.execute("SELECT 1 FROM lecturas LIMIT 1").fetchone()
+            except sqlite3.Error:
+                return False
+        return True
 
     def guardar_lectura(self, nodo: str, mensaje: dict[str, Any]) -> dict[str, Any]:
         lecturas = mensaje.get("lecturas")
@@ -114,7 +136,7 @@ class BaseDatos:
             raise ValueError("lecturas debe ser un objeto")
         seq = mensaje.get("seq")
         ts = mensaje.get("ts")
-        if not isinstance(seq, int) or not isinstance(ts, str):
+        if type(seq) is not int or not 0 < seq <= (1 << 63) - 1 or not isinstance(ts, str):
             raise ValueError("seq y ts son obligatorios")
 
         fila = {
@@ -172,8 +194,11 @@ class BaseDatos:
 
     def guardar_estado_actuador(self, actuador: str, mensaje: dict[str, Any]) -> dict[str, Any]:
         estado = str(mensaje.get("estado", "")).strip().lower()
-        if estado not in {"encendido", "apagado"}:
+        if estado not in {"encendido", "apagado", "parpadeando"}:
             raise ValueError("estado de actuador inválido")
+        patron = mensaje.get("patron") if estado == "parpadeando" else None
+        if estado == "parpadeando" and patron not in ("listo", "cambio_lider", "prueba"):
+            raise ValueError("patrón de LED inválido")
         fila = {
             "actuador": actuador,
             "nodo": mensaje.get("nodo"),
@@ -181,21 +206,25 @@ class BaseDatos:
             "ts": mensaje.get("ts"),
             "orden_id": mensaje.get("id"),
             "restante_s": int(mensaje.get("restante_s", 0)),
+            "patron": patron,
+            "simulado": int(bool(mensaje.get("simulado", False))),
             "actualizado_ts": utc_now(),
         }
         with self._lock:
             self._conexion.execute(
                 """
                 INSERT INTO estados_actuadores
-                    (actuador, nodo, estado, ts, orden_id, restante_s, actualizado_ts)
-                VALUES (:actuador, :nodo, :estado, :ts, :orden_id, :restante_s, :actualizado_ts)
+                    (actuador, nodo, estado, ts, orden_id, restante_s, actualizado_ts, simulado, patron)
+                VALUES (:actuador, :nodo, :estado, :ts, :orden_id, :restante_s, :actualizado_ts, :simulado, :patron)
                 ON CONFLICT(actuador) DO UPDATE SET
                     nodo=excluded.nodo,
                     estado=excluded.estado,
                     ts=excluded.ts,
                     orden_id=excluded.orden_id,
                     restante_s=excluded.restante_s,
-                    actualizado_ts=excluded.actualizado_ts
+                    actualizado_ts=excluded.actualizado_ts,
+                    simulado=excluded.simulado,
+                    patron=excluded.patron
                 """,
                 fila,
             )
@@ -209,12 +238,24 @@ class BaseDatos:
         }
         with self._lock:
             self._conexion.execute(
-                "INSERT INTO decisiones_agente (decision_id, recibido_ts, payload) VALUES (:decision_id, :recibido_ts, :payload)",
+                """
+                INSERT INTO decisiones_agente (decision_id, recibido_ts, payload)
+                SELECT :decision_id, :recibido_ts, :payload
+                WHERE NOT EXISTS (
+                    SELECT 1 FROM decisiones_agente WHERE decision_id = :decision_id
+                )
+                """,
                 fila,
             )
         return {"id": fila["decision_id"], "recibido_ts": fila["recibido_ts"], **mensaje}
 
     def guardar_estado_cluster(self, mensaje: dict[str, Any]) -> dict[str, Any]:
+        motivos = mensaje.get("motivos_degradado", [])
+        nodos = mensaje.get("nodos", {})
+        if not isinstance(motivos, list) or not all(isinstance(motivo, str) for motivo in motivos):
+            raise ValueError("motivos_degradado debe ser una lista de textos")
+        if not isinstance(nodos, dict):
+            raise ValueError("nodos debe ser un objeto")
         fila = {
             "lider": mensaje.get("lider"),
             "prioridad": mensaje.get("prioridad"),
@@ -222,8 +263,8 @@ class BaseDatos:
             "seq": mensaje.get("seq"),
             "ts": mensaje.get("ts"),
             "degradado": int(bool(mensaje.get("degradado", False))),
-            "motivos_degradado": json.dumps(mensaje.get("motivos_degradado", [])),
-            "nodos": json.dumps(mensaje.get("nodos", {})),
+            "motivos_degradado": json.dumps(motivos),
+            "nodos": json.dumps(nodos),
             "actualizado_ts": utc_now(),
         }
         with self._lock:
@@ -245,7 +286,7 @@ class BaseDatos:
                 """,
                 fila,
             )
-        return fila
+        return {**fila, "motivos_degradado": motivos, "nodos": nodos}
 
     def guardar_orden_manual(self, orden: dict[str, Any], publicado: bool = False) -> None:
         fila = {
@@ -261,14 +302,24 @@ class BaseDatos:
         with self._lock:
             self._conexion.execute(
                 """
-                INSERT OR REPLACE INTO ordenes_manuales
+                INSERT INTO ordenes_manuales
                     (id, actuador, accion, duracion_s, motivo, expira, recibido_ts, publicado)
                 VALUES (:id, :actuador, :accion, :duracion_s, :motivo, :expira, :recibido_ts, :publicado)
+                ON CONFLICT(id) DO UPDATE SET publicado = MAX(publicado, excluded.publicado)
                 """,
                 fila,
             )
 
-    def lecturas(self, nodo: str | None = None, desde: str | None = None, hasta: str | None = None, limit: int = 100) -> list[dict]:
+    def ultima_orden_manual(self, actuador: str = "led") -> datetime | None:
+        with self._lock:
+            fila = self._conexion.execute(
+                "SELECT MAX(recibido_ts) FROM ordenes_manuales WHERE publicado = 1 AND actuador = ?",
+                (actuador,),
+            ).fetchone()
+        return datetime.fromisoformat(fila[0]) if fila[0] else None
+
+    def lecturas(self, nodo: str | None = None, desde: str | None = None,
+                 hasta: str | None = None, limit: int = 100, simulado: bool | None = None) -> list[dict]:
         clausulas: list[str] = []
         parametros: list[Any] = []
         if nodo:
@@ -280,6 +331,9 @@ class BaseDatos:
         if hasta:
             clausulas.append("ts <= ?")
             parametros.append(hasta)
+        if simulado is not None:
+            clausulas.append("simulado = ?")
+            parametros.append(int(simulado))
         where = " WHERE " + " AND ".join(clausulas) if clausulas else ""
         parametros.append(min(max(limit, 1), 5000))
         with self._lock:
@@ -353,17 +407,26 @@ class BaseDatos:
         resultado["nodos"] = json.loads(resultado["nodos"])
         return resultado
 
-    def lecturas_desde(self, desde: datetime | None) -> list[dict]:
-        clausula = " WHERE ts > ?" if desde is not None else ""
-        parametros = (desde.strftime("%Y-%m-%dT%H:%M:%SZ"),) if desde is not None else ()
+    def lecturas_desde(
+        self, desde: datetime | None, *, nodo: str = "n1", simulado: bool = False,
+        despues_id: int | None = None,
+    ) -> list[dict]:
+        clausula = ""
+        parametros = [nodo, int(simulado)]
+        if despues_id is not None:
+            clausula = " AND id > ?"
+            parametros.append(despues_id)
+        elif desde is not None:
+            clausula = " AND ts > ?"
+            parametros.append(desde.strftime("%Y-%m-%dT%H:%M:%SZ"))
         with self._lock:
             filas = self._conexion.execute(
                 f"""
-                SELECT ts AS timestamp,
+                SELECT {"id," if despues_id is not None else ""} ts AS timestamp,
                        temp_C AS temp_C, hum_pct AS hum_pct, luz_lux AS luz_lux,
                        dist_cm AS dist_cm, bpm AS bpm, movimiento AS movimiento
-                FROM lecturas{clausula}
-                ORDER BY ts
+                FROM lecturas WHERE nodo = ? AND simulado = ?{clausula}
+                ORDER BY ts, id
                 """,
                 parametros,
             ).fetchall()

@@ -6,9 +6,6 @@
     <meta name="theme-color" content="#101b2d">
     <meta name="description" content="Panel de monitoreo y control del sistema IoT Solemne 3.">
     <title>Microclima | Solemne 3</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="styles.css">
   </head>
   <body>
@@ -28,7 +25,7 @@
 
         <nav class="main-nav" aria-label="Navegación principal">
           <a class="nav-link active" href="#overview"><span class="nav-icon">◫</span> Resumen</a>
-          <a class="nav-link" href="#sensores"><span class="nav-icon">⌁</span> Sensores <span class="nav-count" id="sensor-count">0</span></a>
+          <a class="nav-link" href="#sensores"><span class="nav-icon">⌁</span> Sensores</a>
           <a class="nav-link" href="#automatizacion"><span class="nav-icon">⌘</span> Automatización</a>
         </nav>
 
@@ -71,15 +68,23 @@
 
         <div class="system-alerts" id="system-alerts" role="status" aria-live="polite" hidden></div>
 
-        <section class="metric-grid" aria-label="Lecturas recientes">
+        <div class="node-toolbar">
+          <div class="node-selector" role="group" aria-label="Nodo para mostrar">
+            <button type="button" data-node-view="auto" aria-pressed="true">Automático</button>
+            <button type="button" data-node-view="n1" aria-pressed="false">Nodo 1</button>
+            <button type="button" data-node-view="n2" aria-pressed="false">Nodo 2</button>
+          </div>
+          <span id="visible-node-status" role="status">Esperando lecturas</span>
+        </div>
+
+        <section class="metric-grid" id="node-metrics" aria-label="Lecturas recientes">
           <article class="metric-card metric-temperature">
             <div class="metric-top">
               <span class="metric-label">TEMPERATURA</span>
               <span class="metric-icon temp-icon">⌁</span>
             </div>
             <div class="metric-value"><span id="temperature-value">--.-</span><span class="metric-unit">°C</span></div>
-            <div class="metric-foot"><span class="metric-caption" id="temperature-node">Esperando lectura</span><span class="metric-tag neutral" id="temperature-trend">EN VIVO</span></div>
-            <div class="metric-spark spark-temp" aria-hidden="true"><svg viewBox="0 0 220 42" preserveAspectRatio="none"><path d="M0 32 C18 30 23 14 42 21 S69 38 88 25 113 12 131 19 154 30 173 17 197 8 220 13"/></svg></div>
+            <div class="metric-foot"><span class="metric-caption" id="temperature-node">Esperando lectura</span></div>
           </article>
           <article class="metric-card metric-humidity">
             <div class="metric-top">
@@ -87,26 +92,23 @@
               <span class="metric-icon humidity-icon">◌</span>
             </div>
             <div class="metric-value"><span id="humidity-value">--</span><span class="metric-unit">%</span></div>
-            <div class="metric-foot"><span class="metric-caption" id="humidity-node">Esperando lectura</span><span class="metric-tag neutral">AMBIENTE</span></div>
-            <div class="metric-spark spark-humidity" aria-hidden="true"><svg viewBox="0 0 220 42" preserveAspectRatio="none"><path d="M0 28 C19 23 22 17 44 24 S68 34 87 27 109 13 130 21 153 29 172 20 196 19 220 9"/></svg></div>
+            <div class="metric-foot"><span class="metric-caption" id="humidity-node">Esperando lectura</span></div>
           </article>
-          <article class="metric-card metric-light">
+          <article class="metric-card metric-light" data-node-sensor="n1">
             <div class="metric-top">
               <span class="metric-label">LUMINOSIDAD</span>
               <span class="metric-icon light-icon">☼</span>
             </div>
             <div class="metric-value"><span id="light-value">---</span><span class="metric-unit">lux</span></div>
-            <div class="metric-foot"><span class="metric-caption" id="light-node">Esperando lectura</span><span class="metric-tag neutral">AMBIENTE</span></div>
-            <div class="metric-spark spark-light" aria-hidden="true"><svg viewBox="0 0 220 42" preserveAspectRatio="none"><path d="M0 31 C17 34 24 25 43 29 S69 12 88 21 111 33 130 18 153 22 173 12 197 17 220 8"/></svg></div>
+            <div class="metric-foot"><span class="metric-caption" id="light-node">Esperando lectura</span></div>
           </article>
-          <article class="metric-card metric-distance">
+          <article class="metric-card metric-distance" data-node-sensor="n1">
             <div class="metric-top">
               <span class="metric-label">DISTANCIA</span>
               <span class="metric-icon distance-icon">↔</span>
             </div>
             <div class="metric-value"><span id="distance-value">---</span><span class="metric-unit">cm</span></div>
-            <div class="metric-foot"><span class="metric-caption" id="distance-node">Esperando lectura</span><span class="metric-tag neutral">RANGO</span></div>
-            <div class="metric-spark spark-distance" aria-hidden="true"><svg viewBox="0 0 220 42" preserveAspectRatio="none"><path d="M0 23 C17 22 26 19 43 20 S68 22 87 20 109 19 130 20 154 21 173 19 197 22 220 20"/></svg></div>
+            <div class="metric-foot"><span class="metric-caption" id="distance-node">Esperando lectura</span></div>
           </article>
         </section>
 
@@ -119,7 +121,7 @@
                 <button class="small-icon-button" id="chart-refresh" type="button" aria-label="Actualizar gráfico">↻</button>
               </div>
             </div>
-            <div class="chart-legend"><span><i class="legend-dot legend-n1"></i>Nodo 1</span><span><i class="legend-dot legend-n2"></i>Nodo 2</span></div>
+            <div class="chart-legend"><span><i id="chart-node-dot" class="legend-dot legend-n1"></i><b id="chart-node-label">Nodo 1</b></span></div>
             <div class="chart-wrap">
               <div class="chart-y-labels" aria-hidden="true"><span id="chart-max">--°</span><span id="chart-mid">--°</span><span id="chart-min">--°</span></div>
               <canvas id="temperature-chart" aria-label="Gráfico de temperatura de los nodos" role="img"></canvas>
@@ -140,7 +142,7 @@
               </div>
               <div class="node-card" data-node="n2">
                 <div class="node-icon node-icon-two">N2</div>
-                <div class="node-info"><strong>Nodo 2</strong><small>Arduino · DHT11</small><span class="node-reading" id="node-n2-reading">Sin lecturas recibidas</span></div>
+                <div class="node-info"><strong>Nodo 2</strong><small>Nodo opcional · DHT11</small><span class="node-reading" id="node-n2-reading">Sin lecturas recibidas</span></div>
                 <div class="node-state"><i class="state-dot unknown"></i><span>Sin reporte</span></div>
               </div>
             </div>
@@ -155,9 +157,9 @@
               <span class="actuator-state" id="actuator-state"><i class="state-dot unknown"></i> Sin reporte</span>
             </div>
             <p class="panel-description">Envía una orden directa al LED del nodo 1. La automatización respetará la prioridad manual durante 10 minutos.</p>
-            <form id="manual-order-form">
+            <form id="manual-order-form" method="post">
               <label class="field-label" for="api-token">Token de control</label>
-              <input id="api-token" name="api_token" type="password" autocomplete="off" placeholder="Token configurado en el backend" required>
+              <input id="api-token" type="password" autocomplete="off" placeholder="Token configurado en el backend" required>
               <label class="field-label" for="order-reason">Motivo de la orden</label>
               <input id="order-reason" name="motivo" maxlength="200" placeholder="Ej. Prueba de funcionamiento" required>
               <label class="field-label duration-label" for="order-duration">Duración <span id="duration-value">120 s</span></label>
@@ -166,6 +168,7 @@
               <div class="button-row">
                 <button class="button button-on" type="submit" name="accion" value="encender"><span class="button-light">●</span> Encender LED</button>
                 <button class="button button-off" type="submit" name="accion" value="apagar">Apagar LED</button>
+                <button class="button button-off" type="button" id="test-led">Probar LED</button>
               </div>
               <div class="form-feedback" id="order-feedback" role="status" aria-live="polite"></div>
             </form>
@@ -182,7 +185,7 @@
             </div>
             <div class="agent-details">
               <div><span>ESTADO</span><strong id="agent-state">Sin datos</strong></div>
-              <div><span>PREDICCIÓN +120 S</span><strong id="agent-prediction">—</strong></div>
+              <div><span>PREDICCIÓN</span><strong id="agent-prediction">—</strong></div>
               <div><span>ÚLTIMO EVENTO</span><strong id="agent-time">—</strong></div>
             </div>
             <div class="leader-strip"><span class="leader-symbol">⌘</span><span><small>LÍDER DEL CLÚSTER</small><strong id="leader-name">Esperando reporte</strong></span><span class="leader-term" id="leader-term">—</span></div>

@@ -23,7 +23,8 @@ import json
 import logging
 import os
 import sys
-from datetime import datetime, timezone
+import time
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable
 
@@ -44,7 +45,9 @@ from agente.memoria import (
     resumen_aciertos,
 )
 from agente.reglas import decidir
-from modelo.download import DIR_MODELO, descargar_dataset
+from modelo.download import (
+    DIR_MODELO, ModeloInvalido, actualizar_modelo, cargar_modelo, descargar_dataset, url_base_hf,
+)
 from modelo.predict import predecir
 
 log = logging.getLogger("agente")
@@ -108,6 +111,7 @@ def ejecutar_ciclo(
     equipo_override: str | None = None,
     enviar_telegram_fn: Callable[[str], dict] = enviar_alerta_telegram,
     salida_dir: str | Path | None = None,
+    modelo: dict | None = None,
 ) -> dict:
     """Ejecuta un ciclo completo del agente y devuelve un resumen estructurado."""
     ahora_utc = asegurar_utc(ahora) if ahora is not None else datetime.now(timezone.utc)
@@ -118,7 +122,7 @@ def ejecutar_ciclo(
     politicas, origen_politicas = almacen.cargar_politicas()
     memoria_prev, origen_memoria = almacen.cargar_memoria()
 
-    prediccion = predecir(lecturas_df, ahora=ahora_modelo, directorio_modelo=directorio_modelo)
+    prediccion = predecir(lecturas_df, modelo=modelo, ahora=ahora_modelo, directorio_modelo=directorio_modelo)
 
     memoria_eval, entradas_evaluadas = evaluar_memoria(
         memoria_prev, lecturas_df, politicas, ahora_utc
@@ -189,6 +193,58 @@ def ejecutar_ciclo(
         (out_path / nombre_informe).write_text(contenido_informe, encoding="utf-8")
 
     return salida
+
+
+def crear_ciclo_sqlite(db, almacen, es_lider, equipo=None):
+    """Prepara el ciclo recurrente del líder con muestras de n1 y el modelo validado."""
+    modo_simulado = os.environ.get("EQ07_SIMULACION") == "1"
+    cache_modelo = almacen.cache_dir / "modelo"
+    url_modelo = os.environ.get("MODELO_URL_BASE")
+    if not url_modelo and os.environ.get("HF_MODEL_REPO"):
+        url_modelo = url_base_hf(os.environ["HF_MODEL_REPO"])
+    try:
+        modelo_base = cargar_modelo(DIR_MODELO)
+    except ModeloInvalido as exc:
+        log.warning("%s", exc)
+        modelo_base = None
+    proxima_revision = 0.0
+    ultimo_minuto = None
+
+    def evaluar():
+        nonlocal proxima_revision, ultimo_minuto
+        minuto = datetime.now(timezone.utc).replace(second=0, microsecond=0)
+        if minuto == ultimo_minuto:
+            return False
+        if url_modelo and not modo_simulado and time.monotonic() >= proxima_revision:
+            proxima_revision = time.monotonic() + 600
+            resultado = actualizar_modelo(
+                url_modelo, cache_modelo, os.environ.get("HF_TOKEN"), timeout=5,
+                cache_atomica=True, modelo_base=modelo_base,
+            )
+            log.info("Actualización de modelo %s", resultado)
+        if not es_lider():
+            return False
+        try:
+            modelo = cargar_modelo(cache_modelo)
+        except ModeloInvalido:
+            modelo = modelo_base
+        if modelo_base and modelo["model_version"] < modelo_base["model_version"]:
+            modelo = modelo_base
+        ahora = datetime.now(timezone.utc)
+        filas = db.lecturas_desde(ahora - timedelta(minutes=15), simulado=modo_simulado)
+        lecturas = pd.DataFrame(filas)
+        if not lecturas.empty:
+            lecturas["timestamp"] = pd.to_datetime(lecturas["timestamp"], utc=True).dt.tz_localize(None)
+        res = ejecutar_ciclo(
+            lecturas, almacen, ahora=ahora, equipo_override=equipo, modelo=modelo,
+            salida_dir=almacen.cache_dir if modo_simulado else DIR_SALIDA_DEFECTO,
+            enviar_telegram_fn=(lambda _: {"enviado": False, "motivo": "simulacion"}) if modo_simulado else enviar_alerta_telegram,
+        )
+        ultimo_minuto = ahora.replace(second=0, microsecond=0)
+        log.info("Ciclo %s, predicción %s", res["decision"]["id"], res["decision"]["prediccion"])
+        return True
+
+    return evaluar
 
 
 def main(argv: list[str] | None = None) -> int:

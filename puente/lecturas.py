@@ -26,17 +26,20 @@ class ParserLecturas:
         if crudas is None:
             return None
         numeros = {variable: _a_numero(valor) for variable, valor in crudas.items()}
-        if all(valor is None for valor in numeros.values()):
-            return None  # encabezados o mensajes de error del Arduino
-
         validas, descartes = {}, []
         for variable, valor in numeros.items():
             if valor is None or math.isnan(valor) or math.isinf(valor):
                 descartes.append(f"{variable}={crudas[variable]!r} no es un número válido")
+                validas[variable] = None
                 continue
             rango = self.rangos.get(variable)
             if rango and not rango[0] <= valor <= rango[1]:
                 descartes.append(f"{variable}={valor} fuera de [{rango[0]}, {rango[1]}]")
+                validas[variable] = None
+                continue
+            if variable == "movimiento" and valor not in (0, 1):
+                descartes.append(f"{variable}={valor} debe ser cero o uno")
+                validas[variable] = None
                 continue
             validas[variable] = valor
         return validas, descartes

@@ -35,22 +35,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
 
+from puente.configuracion import ENV_DEFECTO, cargar_env
+
 CARPETA = Path(__file__).resolve().parent
 CONFIG_DEFECTO = CARPETA / "config.toml"
-ENV_DEFECTO = CARPETA.parent / ".env"
 ESTADO_LIDER_DEFECTO = CARPETA / "datos" / "estado_lider.json"
-
-
-def _cargar_env(ruta: Path) -> None:
-    """Carga VARIABLE=valor del .env sin pisar variables ya definidas en el entorno."""
-    if not ruta.exists():
-        return
-    for linea in ruta.read_text(encoding="utf-8").splitlines():
-        linea = linea.strip()
-        if not linea or linea.startswith("#") or "=" not in linea:
-            continue
-        clave, valor = linea.split("=", 1)
-        os.environ.setdefault(clave.strip(), valor.strip().strip('"'))
 
 
 def _cargar_config(ruta: Path) -> dict:
@@ -452,6 +441,7 @@ class MonitorLider:
         self.puerto = puerto
         self.keepalive_s = keepalive_s
         self.ca = ca
+        self.simulacion = os.environ.get("EQ07_SIMULACION") == "1"
         self.ruta_estado = Path(ruta_estado)
         self.log = log or logging.getLogger(f"lider.{maquina.maquina_id}")
 
@@ -563,7 +553,7 @@ class MonitorLider:
                         self._publicar_latido(respuesta)
                 elif topico.startswith(f"micro/{self.equipo}/nodo/") and topico.endswith("/estado"):
                     partes = topico.split("/")
-                    if len(partes) >= 5:
+                    if len(partes) == 5 and isinstance(datos, dict) and (self.simulacion or not datos.get("simulado")):
                         nodo = partes[3]
                         self.maquina.procesar_estado_nodo(nodo, datos, ahora_mono)
                 self._registrar_cambios_y_guardar(ahora_mono)
@@ -625,7 +615,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
-    _cargar_env(args.env)
+    cargar_env(args.env)
     cfg = _cargar_config(args.config)
     cfg_cluster = cfg.get("cluster", {})
 
@@ -653,17 +643,15 @@ def main(argv: list[str] | None = None) -> int:
 
     host = os.environ.get("MQTT_BROKER_HOST") or cfg["mqtt"]["host"]
     tls = (not args.sin_tls) and bool(cfg["mqtt"].get("tls", True))
-    if tls:
-        puerto = int(cfg["mqtt"].get("puerto_tls", 8883))
-    else:
-        puerto = int(os.environ.get("MQTT_BROKER_PORT") or cfg["mqtt"].get("puerto", 1883))
+    puerto_config = cfg["mqtt"].get("puerto_tls", 8883) if tls else cfg["mqtt"].get("puerto", 1883)
+    puerto = int(os.environ.get("MQTT_BROKER_PORT") or puerto_config)
     if args.broker:
         host, _, resto = args.broker.partition(":")
         puerto = int(resto) if resto else puerto
 
     ca: Path | None = None
     if tls:
-        ca = args.ca if args.ca else (CARPETA.parent / cfg["mqtt"]["ca"])
+        ca = args.ca or Path(os.environ.get("MQTT_CA_CERT") or CARPETA.parent / cfg["mqtt"]["ca"])
         if not ca.exists():
             raise SystemExit(f"Falta {ca}: corre broker/crear_certificados.sh o copia ca.crt")
 

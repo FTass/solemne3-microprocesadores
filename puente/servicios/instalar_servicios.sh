@@ -39,6 +39,7 @@ case "$ROL" in
 esac
 
 UNIDADES=(
+    "eq07-backend.service"
     "eq07-puente@.service"
     "eq07-lider.service"
     "eq07-exportador.service"
@@ -53,7 +54,7 @@ if [ "$DRY_RUN" = "true" ]; then
     done
     echo "Comandos que se ejecutarían:"
     echo "  sudo systemctl daemon-reload"
-    echo "  sudo systemctl enable --now eq07-lider.service eq07-puente@${NODO}.service eq07-exportador.service eq07-consumidor-agente.service"
+    echo "  sudo systemctl enable --now eq07-backend.service eq07-lider.service eq07-puente@${NODO}.service eq07-exportador.service eq07-consumidor-agente.service"
     exit 0
 fi
 
@@ -70,9 +71,9 @@ for unidad in "${UNIDADES[@]}"; do
 done
 
 systemctl daemon-reload
-systemctl enable --now "eq07-lider.service" "eq07-puente@${NODO}.service" \
+systemctl enable --now "eq07-backend.service" "eq07-lider.service" "eq07-puente@${NODO}.service" \
     "eq07-exportador.service" "eq07-consumidor-agente.service"
 
 echo "Servicios instalados y activos para rol=${ROL} (nodo=${NODO})."
 echo "Verifica estado con:"
-echo "  systemctl status eq07-lider eq07-puente@${NODO} eq07-exportador eq07-consumidor-agente"
+echo "  systemctl status eq07-backend eq07-lider eq07-puente@${NODO} eq07-exportador eq07-consumidor-agente"

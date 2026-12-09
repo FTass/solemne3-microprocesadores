@@ -36,6 +36,7 @@ from agente.drive_client import (
 from agente.memoria import asegurar_utc, iso_utc, parsear_iso
 from agente.reglas import validar_orden_para_ejecucion
 from puente.lider import crear_verificador_lider
+from puente.configuracion import cargar_env
 
 log = logging.getLogger("consumir_decision")
 ESTADO_DEFECTO = Path("puente/estado_decision.json")
@@ -91,23 +92,45 @@ class PublicadorPahoMQTT:
         self.timeout = timeout
 
     def publicar(self, topic: str, payload: dict, qos: int = 1, retain: bool = False) -> None:
-        import paho.mqtt.publish as publish
+        import paho.mqtt.client as mqtt
 
-        auth = None
+        cliente = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, protocol=mqtt.MQTTv5)
+        cliente.connect_timeout = self.timeout
         if self.username:
-            auth = {"username": self.username, "password": self.password or ""}
-        tls = {"ca_certs": self.ca_certs} if self.ca_certs else None
-        publish.single(
-            topic=topic,
-            payload=json.dumps(payload, ensure_ascii=False),
-            qos=qos,
-            retain=retain,
-            hostname=self.host,
-            port=self.port,
-            auth=auth,
-            tls=tls,
-            keepalive=int(self.timeout),
-        )
+            cliente.username_pw_set(self.username, self.password or "")
+        if self.ca_certs:
+            cliente.tls_set(ca_certs=self.ca_certs)
+        resultado = None
+
+        def al_conectar(client, userdata, flags, codigo, propiedades):
+            nonlocal resultado
+            if codigo.is_failure:
+                resultado = str(codigo)
+            else:
+                info = client.publish(topic, json.dumps(payload, ensure_ascii=False), qos=qos, retain=retain)
+                if info.rc != mqtt.MQTT_ERR_SUCCESS:
+                    resultado = str(info.rc)
+
+        def al_publicar(client, userdata, mid, codigo, propiedades):
+            nonlocal resultado
+            resultado = str(codigo) if codigo.is_failure else ""
+
+        cliente.on_connect = al_conectar
+        cliente.on_publish = al_publicar
+        cliente.connect(self.host, self.port, keepalive=15)
+        try:
+            fin = time.monotonic() + self.timeout
+            while resultado is None:
+                restante = fin - time.monotonic()
+                if restante <= 0:
+                    raise TimeoutError(f"MQTT no confirmó {topic}")
+                rc = cliente.loop(timeout=min(restante, 1))
+                if rc != mqtt.MQTT_ERR_SUCCESS:
+                    raise OSError(f"Conexión MQTT interrumpida ({rc})")
+            if resultado:
+                raise OSError(f"MQTT rechazó {topic}: {resultado}")
+        finally:
+            cliente.disconnect()
 
 
 def _leer_estado(ruta: Path) -> dict:
@@ -187,11 +210,13 @@ def procesar_decision_una_vez(
             "origen_decision": origen_dec,
         }
 
-    ultima_manual = (
-        obtener_ultima_orden_manual()
-        if obtener_ultima_orden_manual is not None
-        else parsear_iso(estado.get("ultima_orden_manual"))
-    )
+    ultima_manual = parsear_iso(estado.get("ultima_orden_manual"))
+    if obtener_ultima_orden_manual is not None:
+        recibida_mqtt = obtener_ultima_orden_manual()
+        if recibida_mqtt and (ultima_manual is None or recibida_mqtt > ultima_manual):
+            ultima_manual = recibida_mqtt
+    if ahora is None:
+        ahora_utc = datetime.now(timezone.utc)  # Las consultas remotas pueden demorar.
 
     # Historial local de acciones ejecutadas por el líder para validar tasa/cooldown localmente
     memoria_local_lider = [
@@ -209,6 +234,10 @@ def procesar_decision_una_vez(
     )
 
     equipo = (equipo_override or decision.get("equipo") or politicas["equipo"]).strip() or "eqXX"
+    if decision.get("equipo", equipo) != equipo:
+        return {"procesado": False, "motivo": "equipo_incorrecto", "id": dec_id}
+    if not es_lider():
+        return {"procesado": False, "motivo": "no_es_lider"}
     actuador = politicas["actuador"]
     topico_cmd = f"micro/{equipo}/actuador/{actuador}/cmd"
     topico_dec = f"micro/{equipo}/agente/decision"
@@ -235,6 +264,7 @@ def procesar_decision_una_vez(
             }
         )
         estado["ejecuciones"] = estado["ejecuciones"][-MAX_IDS_RECORDADOS:]
+        _guardar_estado(ruta, estado)
 
     evento_decision = {
         "id": decision.get("id"),
@@ -253,6 +283,7 @@ def procesar_decision_una_vez(
         "validacion": motivo_validacion,
         "procesado_en": iso_utc(ahora_utc),
         "origen_decision": origen_dec,
+        "simulado": os.environ.get("EQ07_SIMULACION") == "1",
     }
     publicador.publicar(topico_dec, evento_decision, qos=1, retain=False)
 
@@ -280,6 +311,8 @@ def ejecutar_bucle(
     ruta_estado: str | Path,
     intervalo_s: int = INTERVALO_DEFECTO_S,
     equipo_override: str | None = None,
+    evaluar=None,
+    obtener_ultima_orden_manual=None,
 ) -> None:
     while True:
         inicio = time.monotonic()
@@ -290,7 +323,14 @@ def ejecutar_bucle(
                 publicador=publicador,
                 ruta_estado=ruta_estado,
                 equipo_override=equipo_override,
+                obtener_ultima_orden_manual=obtener_ultima_orden_manual,
             )
+            if evaluar and not res.get("comando_publicado") and es_lider() and evaluar():
+                res = procesar_decision_una_vez(
+                    almacen, es_lider, publicador, ruta_estado,
+                    obtener_ultima_orden_manual=obtener_ultima_orden_manual,
+                    equipo_override=equipo_override,
+                )
             log.info(json.dumps(res, ensure_ascii=False))
         except Exception:
             log.exception("Error al procesar decisión del agente; se reintentará")
@@ -298,6 +338,7 @@ def ejecutar_bucle(
 
 
 def main(argv: list[str] | None = None) -> int:
+    cargar_env()
     parser = argparse.ArgumentParser(
         description="Descarga y valida decision.json desde la máquina líder para publicar en MQTT."
     )
@@ -309,6 +350,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--una-vez", action="store_true")
     parser.add_argument("--forzar-lider", action="store_true", help="Solo para pruebas locales")
     parser.add_argument("--solo-local", action="store_true", help="Lee desde caché local sin conectar a Drive")
+    parser.add_argument("--desde-sqlite", action="store_true", help="Ejecuta también el ciclo del agente con lecturas recientes")
     parser.add_argument(
         "--publicador-local",
         help="Guarda mensajes MQTT en este archivo JSONL en vez de conectar a Mosquitto",
@@ -336,13 +378,28 @@ def main(argv: list[str] | None = None) -> int:
         PublicadorLocal(args.publicador_local) if args.publicador_local else PublicadorPahoMQTT()
     )
 
+    ruta_db = Path(os.environ.get("BACKEND_DB") or "backend/datos/backend.sqlite")
+    db = None
+    evaluar = None
+    if args.desde_sqlite or ruta_db.is_file():
+        from backend.database import BaseDatos
+
+        db = BaseDatos(ruta_db)
+    if args.desde_sqlite:
+        from agente.agente import crear_ciclo_sqlite
+
+        evaluar = crear_ciclo_sqlite(db, almacen, es_lider, args.equipo)
+
     if args.una_vez:
+        if evaluar and es_lider():
+            evaluar()
         res = procesar_decision_una_vez(
             almacen=almacen,
             es_lider=es_lider,
             publicador=publicador,
             ruta_estado=args.estado,
             equipo_override=args.equipo,
+            obtener_ultima_orden_manual=db.ultima_orden_manual if db else None,
         )
         print(json.dumps(res, ensure_ascii=False, indent=2))
         return 0
@@ -354,6 +411,8 @@ def main(argv: list[str] | None = None) -> int:
         ruta_estado=args.estado,
         intervalo_s=args.intervalo,
         equipo_override=args.equipo,
+        evaluar=evaluar,
+        obtener_ultima_orden_manual=db.ultima_orden_manual if db else None,
     )
     return 0
 

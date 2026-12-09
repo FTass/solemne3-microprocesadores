@@ -56,7 +56,7 @@ def test_regla_enciende_por_prediccion_sobre_umbral_caos_6():
 
     res = decidir(_pred_ok(27.4, 27.9, ahora), df, pol, memoria=[], ahora=ahora)
     dec = res["decision_json"]
-    assert dec["id"] == "eqXX-20261201T1016"
+    assert dec["id"] == "eq07-20261201T1016"
     assert dec["accion"] == "encender"
     assert dec["actuador"] == "led"
     assert dec["duracion_s"] == 120

@@ -24,11 +24,11 @@ También se puede definir `window.API_BASE_URL` antes de cargar `app.js`.
 
 ## Dashboard
 
-- Muestra las últimas lecturas de temperatura, humedad, luminosidad y distancia.
+- Muestra las últimas lecturas de temperatura, humedad, luminosidad, distancia, pulso y movimiento por los nodos que exponen esas variables.
 - Grafica hasta 50 lecturas recientes de temperatura por nodo.
 - Muestra el estado reportado de n1/n2, actuador LED, agente y líder del clúster.
 - Permite enviar órdenes manuales al LED con duración, motivo, confirmación y token.
-- Señala desconexión del broker, nodos caídos, clúster degradado y modo seguro.
+- Señala desconexión del broker, nodos caídos, clúster degradado, modo seguro y agente en modo reglas. Identifica datos históricos y simulados.
 - Actualiza datos, decisiones y alertas al recibir eventos por Server-Sent Events.
 
 Los recursos del backend se configuran en `backend/README.md`. La API permite

@@ -27,7 +27,7 @@ Coordina el liderazgo entre la Raspberry Pi (`raspi`, prioridad `100`) y el PC (
 
 ## Puente serie → MQTT (`soleme_captura.py`)
 
-Adaptado del `soleme_captura.py` de la Solemne 2. Lee las tramas del Arduino por USB, descarta las lecturas
+Adaptado del `soleme_captura.py` de la Solemne 2. Lee las tramas del Arduino por USB, marca con `null` las lecturas
 NaN o fuera de rango, agrega `ts` (UTC) y `seq`, guarda cada mensaje en una cola SQLite y lo publica
 en `micro/eq07/nodo/{id}/telemetria` con QoS 1. Si el broker no responde, reenvía en orden al volver.
 Publica el estado del nodo retenido, con Last Will. Si el nodo tiene LED, valida las órdenes de
@@ -55,7 +55,7 @@ Formato serie para el firmware del nodo con LED, una línea JSON por mensaje (de
 
 ## Exportación del dataset a Hugging Face (`export_dataset.py`)
 
-La máquina líder sube cada 10 minutos un CSV con las lecturas nuevas a un repositorio de tipo *dataset* en Hugging Face (`lecturas/AAAA/MM/DD/lecturas_<inicio>_<fin>.csv`), con las mismas columnas que el dataset histórico. El estado (`estado_exportacion.json`) solo avanza después de una subida exitosa. Si una subida falla, esas lecturas se reintentan en el ciclo siguiente.
+La máquina líder sube cada 10 minutos un CSV con las lecturas nuevas a un repositorio de tipo *dataset* en Hugging Face (`lecturas/AAAA/MM/DD/lecturas_<inicio>_<fin>.csv`), con las mismas columnas que el dataset histórico. El estado (`estado_exportacion.json`) solo avanza después de una subida exitosa. SQLite usa el ID de inserción como cursor y exporta las muestras físicas de n1, incluidas las que llegan atrasadas tras recuperarse MQTT. Si una subida falla, esas lecturas se reintentan en el ciclo siguiente.
 
 Interfaces disponibles:
 
@@ -66,7 +66,7 @@ Interfaces disponibles:
 # Prueba local, sin publicar nada:
 python -m puente.export_dataset --fuente-csv lecturas.csv --destino-local salida_export --una-vez --forzar-lider
 # Hugging Face cada 10 min (requiere HF_TOKEN con permiso de escritura y HF_DATASET_REPO):
-python -m puente.export_dataset --fuente-csv lecturas.csv --intervalo 600
+python -m puente.export_dataset --db --intervalo 600
 ```
 
 Antes del primer entrenamiento desde Hugging Face hay que subir una vez el dataset histórico al repositorio (por ejemplo, `hf upload <repo> data/grupo_1_20261018_sensores.csv historico/grupo_1_20261018_sensores.csv --repo-type dataset`). El entrenamiento combina todos los CSV del repositorio y descarta los timestamps repetidos.

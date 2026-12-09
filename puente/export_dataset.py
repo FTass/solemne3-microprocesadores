@@ -20,6 +20,7 @@ Uso (Hugging Face, requiere HF_TOKEN y HF_DATASET_REPO en el entorno):
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import logging
 import os
@@ -36,6 +37,7 @@ import pandas as pd
 from backend.database import BaseDatos
 from modelo.features import COLUMNAS
 from puente.lider import crear_verificador_lider
+from puente.configuracion import cargar_env
 
 log = logging.getLogger("export_dataset")
 FORMATO_TS = "%Y-%m-%dT%H:%M:%S"
@@ -74,6 +76,9 @@ class FuenteSQLite:
 
     def lecturas_desde(self, desde: datetime | None) -> list[dict]:
         return self.db.lecturas_desde(desde)
+
+    def lecturas_despues_de_id(self, cursor: int) -> list[dict]:
+        return self.db.lecturas_desde(None, despues_id=cursor)
 
 
 def lider_por_entorno() -> bool:
@@ -119,10 +124,13 @@ def _leer_estado(ruta: Path) -> datetime | None:
     return pd.Timestamp(valor).to_pydatetime() if valor else None
 
 
-def _guardar_estado(ruta: Path, ultimo: datetime) -> None:
+def _guardar_estado(ruta: Path, ultimo: datetime, cursor: int | None = None) -> None:
     ruta.parent.mkdir(parents=True, exist_ok=True)
     tmp = ruta.with_suffix(".tmp")
-    tmp.write_text(json.dumps({"ultimo_timestamp": ultimo.strftime(FORMATO_TS)}), encoding="utf-8")
+    estado = {"ultimo_timestamp": ultimo.strftime(FORMATO_TS)}
+    if cursor is not None:
+        estado["ultimo_id"] = cursor
+    tmp.write_text(json.dumps(estado), encoding="utf-8")
     os.replace(tmp, ruta)
 
 
@@ -133,7 +141,7 @@ def preparar_lote(lecturas: list[dict], desde: datetime | None) -> pd.DataFrame:
     if faltantes:
         raise ValueError(f"Faltan columnas en las lecturas: {faltantes}")
     df = df[COLUMNAS].copy()
-    df["timestamp"] = pd.to_datetime(df["timestamp"], errors="coerce")
+    df["timestamp"] = pd.to_datetime(df["timestamp"], format="mixed", utc=True, errors="coerce").dt.tz_localize(None)
     df = df.dropna(subset=["timestamp"])
     if desde is not None:
         df = df[df["timestamp"] > pd.Timestamp(desde)]
@@ -154,8 +162,16 @@ def exportar_una_vez(
     if not es_lider():
         return {"exportado": False, "motivo": "no_es_lider"}
     ruta_estado = Path(ruta_estado)
-    desde = _leer_estado(ruta_estado)
-    lecturas = fuente.lecturas_desde(desde)
+    desde, cursor = None, None
+    if isinstance(fuente, FuenteSQLite):
+        # El orden de inserción incluye lecturas antiguas que llegaron tras recuperar MQTT.
+        estado = json.loads(ruta_estado.read_text(encoding="utf-8")) if ruta_estado.exists() else {}
+        lecturas = fuente.lecturas_despues_de_id(estado.get("ultimo_id", 0))
+        if lecturas:
+            cursor = max(lectura["id"] for lectura in lecturas)
+    else:
+        desde = _leer_estado(ruta_estado)
+        lecturas = fuente.lecturas_desde(desde)
     df = preparar_lote(lecturas, desde) if len(lecturas) else pd.DataFrame()
     if df.empty:
         return {"exportado": False, "motivo": "sin_lecturas_nuevas", "desde": str(desde)}
@@ -163,9 +179,14 @@ def exportar_una_vez(
     with tempfile.TemporaryDirectory() as tmp:
         local = Path(tmp) / Path(ruta_destino).name
         df.to_csv(local, index=False, date_format=FORMATO_TS)
+        if cursor is not None:
+            huella = hashlib.sha256(local.read_bytes()).hexdigest()[:12]
+            ruta_destino = f"{ruta_destino.removesuffix('.csv')}_{huella}.csv"
+        if not es_lider():
+            return {"exportado": False, "motivo": "no_es_lider"}
         destino.subir(local, ruta_destino)  # si falla, el estado no avanza
     ultimo = df["timestamp"].iloc[-1].to_pydatetime()
-    _guardar_estado(ruta_estado, ultimo)
+    _guardar_estado(ruta_estado, ultimo, cursor)
     return {"exportado": True, "archivo": ruta_destino, "lecturas": int(len(df)), "hasta": ultimo.strftime(FORMATO_TS)}
 
 
@@ -180,10 +201,12 @@ def ejecutar_periodicamente(fuente, es_lider, destino, ruta_estado, intervalo_s:
 
 
 def main(argv: list[str] | None = None) -> int:
+    cargar_env()
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     fuente = p.add_mutually_exclusive_group(required=True)
     fuente.add_argument("--fuente-csv", help="Lee lecturas desde un CSV")
-    fuente.add_argument("--db", help="Lee lecturas desde la base SQLite del backend")
+    fuente.add_argument("--db", nargs="?", const=os.environ.get("BACKEND_DB") or "backend/datos/backend.sqlite",
+                        help="Lee SQLite (por defecto usa BACKEND_DB)")
     p.add_argument("--destino-local", help="Escribe en este directorio en vez de Hugging Face")
     p.add_argument("--estado", default="puente/estado_exportacion.json")
     p.add_argument("--estado-lider", help="Ruta al estado_lider.json mantenido por puente.lider")

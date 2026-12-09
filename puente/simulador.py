@@ -85,10 +85,13 @@ def main(argv=None) -> None:
     parser.add_argument("--nodos", nargs="+", default=["n1", "n2"])
     parser.add_argument("--csv", type=Path, default=CSV_DEFECTO)
     parser.add_argument("--intervalo", type=float, default=2.0, help="segundos entre filas (el Arduino manda cada ~2 s)")
+    parser.add_argument("--presentacion", action="store_true", help="Publica n2 en los tópicos de la presentación")
     parser.add_argument("--broker", help="host[:puerto] del broker; por defecto .env o config.toml")
     parser.add_argument("--config", type=Path, default=CONFIG_DEFECTO)
     parser.add_argument("--env", type=Path, default=ENV_DEFECTO)
     args = parser.parse_args(argv)
+    if args.presentacion and args.nodos != ["n2"]:
+        parser.error("--presentacion requiere --nodos n2")
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
     cargar_env(args.env)
@@ -102,8 +105,10 @@ def main(argv=None) -> None:
         columnas = cfg_nodo["columnas_simulador"]
         fuente = FuenteSimulada(args.csv, columnas, args.intervalo, cfg_nodo.get("actuador", ""))
         lector = ParserLecturas("csv", columnas, cfg["rangos"])  # las columnas del CSV ya son las variables
-        puentes.append(armar_puente(nodo, cfg, args.broker, fuente, lector, cliente=f"sim-{nodo}",
-                                    simulado=True, log=logging.getLogger(f"sim.{nodo}")))
+        cliente = f"demo-{nodo}" if args.presentacion else f"sim-{nodo}"
+        puentes.append(armar_puente(nodo, cfg, args.broker, fuente, lector, cliente=cliente,
+                                    simulado=True, log=logging.getLogger(f"sim.{nodo}"),
+                                    presentacion=args.presentacion))
 
     signal.signal(signal.SIGTERM, lambda *_: [p.detener() for p in puentes])  # kill / systemctl stop
     hilos = [threading.Thread(target=p.ejecutar, name=f"sim-{p.nodo}") for p in puentes]

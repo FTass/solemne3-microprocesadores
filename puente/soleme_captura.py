@@ -18,6 +18,7 @@ import logging
 import os
 import queue
 import signal
+import sys
 import threading
 import time
 import tomllib
@@ -30,12 +31,13 @@ from serial.tools import list_ports
 
 from puente.cola_local import ColaLocal
 from puente.conexion_mqtt import ConexionMQTT
+from puente.configuracion import ENV_DEFECTO, cargar_env
 from puente.lecturas import ParserLecturas
 from puente.ordenes import ValidadorOrdenes
+from puente.senales_led import PATRONES_SERIE, SenalesLed, validar_prueba
 
 CARPETA = Path(__file__).resolve().parent
 CONFIG_DEFECTO = CARPETA / "config.toml"
-ENV_DEFECTO = CARPETA.parent / ".env"
 LATIDO = '{"latido":1}'  # PC → Arduino: el puente y el broker siguen vivos
 
 
@@ -47,6 +49,8 @@ class FuenteSerie:
         self._serie = None
         self._ultimo_intento = 0.0
         self._avisado = False  # para no repetir el mismo aviso cada 2 s
+        self._pendiente = bytearray()
+        self._trama_larga = False
 
     @property
     def abierta(self) -> bool:
@@ -57,12 +61,25 @@ class FuenteSerie:
             time.sleep(0.5)
             return None
         try:
-            crudo = self._serie.readline()  # espera hasta 0,5 s
+            crudo = self._serie.read_until(size=512)  # espera hasta 0,5 s
         except (serial.SerialException, OSError) as error:
             self.log.error("Se desconectó el Arduino (%s): %s", self._serie.port, error)
             self.cerrar()
             return None
-        return crudo.decode("utf-8", errors="ignore").strip() or None
+        fin_de_linea = crudo.endswith(b"\n")
+        if len(self._pendiente) + len(crudo) > 512:
+            self._trama_larga = True
+            self._pendiente.clear()
+        if self._trama_larga:
+            if fin_de_linea:
+                self._trama_larga = False
+            return None
+        self._pendiente.extend(crudo)
+        if not fin_de_linea:
+            return None
+        linea = self._pendiente.decode("utf-8", errors="replace").strip()
+        self._pendiente.clear()
+        return linea or None
 
     def escribir(self, linea: str) -> bool:
         if self._serie is None:
@@ -82,6 +99,8 @@ class FuenteSerie:
             except (serial.SerialException, OSError):
                 pass
         self._serie = None
+        self._pendiente.clear()
+        self._trama_larga = False
 
     def _abrir(self) -> bool:
         if time.monotonic() - self._ultimo_intento < self.reintento_s:
@@ -91,14 +110,24 @@ class FuenteSerie:
         if not ruta:
             return False
         try:
-            self._serie = serial.Serial(ruta, self.baudios, timeout=0.5)
+            self._serie = serial.Serial(
+                ruta, self.baudios, timeout=0.5, write_timeout=0.5,
+                exclusive=True if os.name == "posix" else None,
+            )
+            if sys.platform == "linux" and Path(ruta).resolve().name.startswith(("ttyACM", "ttyUSB")):
+                # Impide nuevas aperturas del TTY, incluso si el otro programa ignora flock.
+                import fcntl
+                import termios
+
+                fcntl.ioctl(self._serie.fileno(), termios.TIOCEXCL)
+            time.sleep(2)  # el Arduino Uno se reinicia al abrir el puerto
+            self._serie.reset_input_buffer()
         except (serial.SerialException, OSError) as error:
+            self.cerrar()
             if not self._avisado:
                 self.log.warning("No se pudo abrir %s: %s (se sigue intentando)", ruta, error)
                 self._avisado = True
             return False
-        time.sleep(2)  # el Arduino Uno se reinicia al abrir el puerto
-        self._serie.reset_input_buffer()
         self._avisado = False
         self.log.info("Arduino conectado en %s a %d bps", ruta, self.baudios)
         return True
@@ -114,19 +143,26 @@ class Puente:
     """Une la fuente de datos (serie o simulador), la cola local y el broker para un nodo."""
 
     def __init__(self, nodo, equipo, fuente, parser, cola, conexion, validador=None,
-                 actuador="", sin_datos_s=10, latido_s=20, simulado=False, log=None):
+                 actuador="", sin_datos_s=10, latido_s=20, simulado=False, log=None, *,
+                 presentacion=False):
         self.nodo, self.fuente, self.parser, self.cola, self.conexion = nodo, fuente, parser, cola, conexion
         self.validador, self.actuador, self.sin_datos_s, self.simulado = validador, actuador, sin_datos_s, simulado
         self.latido_s = latido_s
         self.log = log or logging.getLogger(f"puente.{nodo}")
-        base = f"micro/{equipo}"
+        base = f"micro/{equipo}/demo" if presentacion else f"micro/{equipo}"
         self.topico_telemetria = f"{base}/nodo/{nodo}/telemetria"
         self.topico_estado = f"{base}/nodo/{nodo}/estado"
         self.topico_actuador = f"{base}/actuador/{actuador}/estado" if actuador else None
+        self.senales_led = SenalesLed(equipo) if actuador == "led" else None
+        self._actuador_apagado = False
+        self._patron_pendiente = None
+        self._reintentar_patron = 0.0
+        self._ultimo_nodo_online = False
         self._detener = threading.Event()
         self._hay_datos = threading.Event()
         self._ultima_linea = float("-inf")
         self._estado = None
+        self._ultimo_estado = float("-inf")
         self._inicio = time.monotonic()
         self._ultimo_latido = float("-inf")
 
@@ -138,12 +174,13 @@ class Puente:
         try:
             while not self._detener.is_set():
                 linea = self.fuente.leer_linea()
-                if linea:
+                if linea and self._procesar(linea):
                     self._ultima_linea = time.monotonic()
-                    self._procesar(linea)
                 self._revisar_estado()
                 self._atender_ordenes()
                 self._enviar_latido()
+                if self.senales_led:
+                    self._atender_senales_led()
         finally:
             self._detener.set()
             self._cerrar(despachador)
@@ -151,27 +188,32 @@ class Puente:
     def detener(self) -> None:
         self._detener.set()
 
-    def _procesar(self, linea: str) -> None:
-        if self.actuador and linea.startswith("{"):
+    def _procesar(self, linea: str) -> bool:
+        if linea.startswith("{"):
             datos = _json_o_none(linea)
-            if isinstance(datos, dict) and self.actuador in datos:
-                self._publicar_estado_actuador(datos)
-                return
+            if isinstance(datos, dict):
+                if datos.get("nodo", self.nodo) != self.nodo:
+                    self.log.warning("Trama de otro nodo: %r", linea[:120])
+                    return False
+                if self.actuador and self.actuador in datos:
+                    self._publicar_estado_actuador(datos)
+                    return True
         resultado = self.parser.parsear(linea)
         if resultado is None:
             self.log.warning("Trama ignorada: %r", linea[:120])
-            return
+            return False
         lecturas, descartes = resultado
         for motivo in descartes:
             self.log.warning("Lectura descartada: %s", motivo)
         if not lecturas:
-            return
+            return False
         mensaje = {"nodo": self.nodo, "seq": None, "ts": ts_utc(), "lecturas": lecturas}
         if self.simulado:
             mensaje["simulado"] = True
         seq = self.cola.encolar(self.topico_telemetria, mensaje)  # se guarda antes de publicar
         self._hay_datos.set()
         self.log.info("seq %d en cola: %s", seq, json.dumps(lecturas))
+        return True
 
     def _despachar(self) -> None:
         """Hilo que vacía la cola en orden: publica un mensaje y espera su PUBACK antes de seguir."""
@@ -193,7 +235,13 @@ class Puente:
                 en_vuelo = (seq, info)
             seq, info = en_vuelo
             # Si el broker se cae mientras se espera, paho reenvía este mismo mensaje al reconectar.
-            info.wait_for_publish(timeout=1)
+            try:
+                info.wait_for_publish(timeout=1)
+            except RuntimeError as exc:
+                self.log.warning("Publicación pendiente seq %s: %s", seq, exc)
+                en_vuelo = None
+                self._detener.wait(1)
+                continue
             if info.is_published():
                 self.cola.marcar_enviado(seq)
                 en_vuelo = None
@@ -205,7 +253,7 @@ class Puente:
         vivo = self.fuente.abierta and ahora - self._ultima_linea < self.sin_datos_s
         if not vivo and self._estado is None and ahora - self._inicio < self.sin_datos_s:
             return  # recién partió: se le da tiempo al Arduino, que se reinicia al abrir el puerto
-        if vivo and self._estado != "online":
+        if vivo and (self._estado != "online" or ahora - self._ultimo_estado >= 15):
             self._publicar_estado("online")
         elif not vivo and self._estado != "offline":
             self._publicar_estado("offline", "sin_datos" if self.fuente.abierta else "usb_desconectado")
@@ -217,19 +265,76 @@ class Puente:
         if self.simulado:
             mensaje["simulado"] = True
         self._estado = estado
+        self._ultimo_estado = time.monotonic()
         self.log.info("Nodo %s %s", estado, f"({motivo})" if motivo else "")
         return self.conexion.publicar_retenido(self.topico_estado, mensaje)
 
     def _publicar_estado_actuador(self, datos: dict) -> None:
         """Reenvía retenido lo que el Arduino reporta del actuador."""
         mensaje = {"actuador": self.actuador, "estado": datos[self.actuador], "nodo": self.nodo, "ts": ts_utc()}
-        for clave in ("id", "restante_s"):
+        for clave in ("id", "restante_s", "patron"):
             if clave in datos:
                 mensaje[clave] = datos[clave]
         if self.simulado:
             mensaje["simulado"] = True
+        self._actuador_apagado = mensaje["estado"] == "apagado" and mensaje.get("id") != "modo_seguro"
+        if self._patron_pendiente and datos[self.actuador] == "parpadeando":
+            id_orden, patron, _ = self._patron_pendiente
+            if datos.get("id") == id_orden:
+                self.senales_led.enviado(patron)
+                if patron == "prueba":
+                    self.cola.registrar_orden(id_orden)
+                self._patron_pendiente = None
         self.conexion.publicar_retenido(self.topico_actuador, mensaje)
-        self.log.info("Actuador %s: %s", self.actuador, datos[self.actuador])
+        self.log.info("Actuador %s: %s (orden=%s, patrón=%s)", self.actuador, datos[self.actuador],
+                      datos.get("id") or "sin orden", datos.get("patron") or "ninguno")
+
+    def _atender_senales_led(self):
+        senales = self.senales_led
+        online = self._estado == "online" and self.conexion.conectado.is_set()
+        if not online and self._ultimo_nodo_online:
+            senales.desconectar()
+            self._actuador_apagado = False
+            self._patron_pendiente = None
+        self._ultimo_nodo_online = online
+        ahora = datetime.now(timezone.utc)
+
+        while not self.conexion.senales.empty():
+            evento, texto = self.conexion.senales.get_nowait()
+            datos = _json_o_none(texto)
+            if not isinstance(datos, dict):
+                continue
+            if evento != "prueba":
+                senales.observar(evento, datos, ahora)
+                continue
+            id_orden = validar_prueba(datos, ahora)
+            if (id_orden and online and self._actuador_apagado and self._patron_pendiente is None
+                    and not self.cola.orden_vista(id_orden)):
+                self._programar_patron(id_orden, "prueba")
+
+        if not online or not self._actuador_apagado:
+            return
+        if self._patron_pendiente is None:
+            patron = senales.siguiente(ahora)
+            if patron is None:
+                return
+            self._programar_patron(senales.id_automatico(), patron)
+        id_orden, patron, vence = self._patron_pendiente
+        instante = time.monotonic()
+        if instante >= vence:
+            self.log.warning("Arduino no confirmó el patrón %s (%s)", patron, id_orden)
+            senales.enviado(patron)
+            self._patron_pendiente = None
+        elif instante >= self._reintentar_patron:
+            # Reenviar el mismo ID deja que el firmware descarte duplicados.
+            linea = json.dumps({"p": PATRONES_SERIE[patron], "id": id_orden}, separators=(",", ":"))
+            self.log.info("Enviando patrón %s (%s) por serie", patron, id_orden)
+            self.fuente.escribir(linea)
+            self._reintentar_patron = instante + 1.5
+
+    def _programar_patron(self, id_orden, patron):
+        self._patron_pendiente = (id_orden, patron, time.monotonic() + 6)
+        self._reintentar_patron = 0
 
     def _atender_ordenes(self) -> None:
         while True:
@@ -240,6 +345,8 @@ class Puente:
             orden, motivo = self.validador.validar(texto)
             if orden and self.cola.orden_vista(orden["id"]):
                 orden, motivo = None, "repetida"
+            if orden and orden["origen"] == "agente" and self.cola.prioridad_manual_activa():
+                orden, motivo = None, "prioridad_manual"
             if orden and not self.fuente.abierta:
                 orden, motivo = None, "arduino_desconectado"
             if orden is None:
@@ -247,7 +354,8 @@ class Puente:
                 continue
             linea = self.validador.linea_serie(orden)
             if self.fuente.escribir(linea):
-                self.cola.registrar_orden(orden["id"])
+                self._actuador_apagado = False  # esperar que el Arduino confirme el estado de la orden
+                self.cola.registrar_orden(orden["id"], manual=orden["origen"] == "manual")
                 self.log.info("Orden %s enviada al Arduino: %s", orden["id"], linea)
 
     def _enviar_latido(self) -> None:
@@ -283,29 +391,19 @@ def _json_o_none(texto: str):
         return None
 
 
-def cargar_env(ruta: Path) -> None:
-    """Carga VARIABLE=valor del .env sin pisar lo que ya venga en el entorno."""
-    if not ruta.exists():
-        return
-    for linea in ruta.read_text(encoding="utf-8").splitlines():
-        linea = linea.strip()
-        if not linea or linea.startswith("#") or "=" not in linea:
-            continue
-        clave, valor = linea.split("=", 1)
-        os.environ.setdefault(clave.strip(), valor.strip().strip('"'))
-
-
 def cargar_config(ruta: Path) -> dict:
     with open(ruta, "rb") as archivo:
         return tomllib.load(archivo)
 
 
 def armar_puente(nodo: str, cfg: dict, broker: str | None, fuente, parser, cliente: str,
-                 simulado: bool = False, log=None) -> Puente:
+                 simulado: bool = False, log=None, *, presentacion: bool = False) -> Puente:
     """Arma cola, conexión y validador de un nodo a partir de la config y del .env."""
     if nodo not in cfg["nodos"]:
         raise SystemExit(f"El nodo {nodo} no está en config.toml")
     cfg_nodo = cfg["nodos"][nodo]
+    if presentacion and (nodo != "n2" or not simulado or cfg_nodo.get("actuador")):
+        raise ValueError("La presentación solo admite simular n2 como nodo de sensores")
     log = log or logging.getLogger(f"puente.{nodo}")
 
     equipo = os.environ.get("EQUIPO_ID") or cfg["equipo"]
@@ -317,20 +415,17 @@ def armar_puente(nodo: str, cfg: dict, broker: str | None, fuente, parser, clien
 
     host = os.environ.get("MQTT_BROKER_HOST") or cfg["mqtt"]["host"]
     tls = cfg["mqtt"]["tls"]
-    if tls:
-        puerto = cfg["mqtt"]["puerto_tls"]
-    else:
-        puerto = int(os.environ.get("MQTT_BROKER_PORT") or cfg["mqtt"]["puerto"])
+    puerto = int(os.environ.get("MQTT_BROKER_PORT") or cfg["mqtt"]["puerto_tls" if tls else "puerto"])
     if broker:  # --broker host[:puerto]
         host, _, resto = broker.partition(":")
         puerto = int(resto) if resto else puerto
     ca = None
     if tls:
-        ca = CARPETA.parent / cfg["mqtt"]["ca"]
+        ca = Path(os.environ.get("MQTT_CA_CERT") or CARPETA.parent / cfg["mqtt"]["ca"])
         if not ca.exists():
             raise SystemExit(f"Falta {ca}: corre broker/crear_certificados.sh o copia el ca.crt del broker")
 
-    carpeta = CARPETA / cfg["cola"]["carpeta"]
+    carpeta = Path(os.environ.get("PUENTE_COLA_DIR") or CARPETA / cfg["cola"]["carpeta"])
     carpeta.mkdir(parents=True, exist_ok=True)
     cola = ColaLocal(carpeta / f"{cliente}.db")
 
@@ -338,6 +433,7 @@ def armar_puente(nodo: str, cfg: dict, broker: str | None, fuente, parser, clien
     ultima_voluntad = {"nodo": nodo, "estado": "offline", "motivo": "puente_caido"}
     if simulado:
         ultima_voluntad["simulado"] = True
+    base = f"micro/{equipo}/demo" if presentacion else f"micro/{equipo}"
     conexion = ConexionMQTT(
         cliente_id=f"{equipo}-{cliente}",
         usuario=cfg_nodo["usuario"],
@@ -345,16 +441,21 @@ def armar_puente(nodo: str, cfg: dict, broker: str | None, fuente, parser, clien
         host=host,
         puerto=puerto,
         keepalive_s=cfg["mqtt"]["keepalive_s"],
-        topico_estado=f"micro/{equipo}/nodo/{nodo}/estado",
+        topico_estado=f"{base}/nodo/{nodo}/estado",
         ultima_voluntad=ultima_voluntad,
         topico_ordenes=f"micro/{equipo}/actuador/{actuador}/cmd" if actuador else None,
         ca=ca,
         log=log,
+        topicos_senales={
+            f"micro/{equipo}/cluster/lider": "lider",
+            f"micro/{equipo}/nodo/{nodo}/recibido": "recibido",
+            f"micro/{equipo}/actuador/led/prueba": "prueba",
+        } if actuador == "led" else None,
     )
     validador = ValidadorOrdenes(actuador, **cfg["ordenes"]) if actuador else None
     return Puente(nodo, equipo, fuente, parser, cola, conexion, validador, actuador=actuador,
                   sin_datos_s=cfg["serie"]["sin_datos_s"], latido_s=cfg["serie"]["latido_s"],
-                  simulado=simulado, log=log)
+                  simulado=simulado, log=log, presentacion=presentacion)
 
 
 def main(argv=None) -> None:
@@ -365,6 +466,7 @@ def main(argv=None) -> None:
     parser.add_argument("--broker", help="host[:puerto] del broker; por defecto .env o config.toml")
     parser.add_argument("--config", type=Path, default=CONFIG_DEFECTO)
     parser.add_argument("--env", type=Path, default=ENV_DEFECTO)
+    parser.add_argument("--simulado", action="store_true", help="Identifica telemetría de un puerto serie virtual")
     args = parser.parse_args(argv)
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
@@ -375,10 +477,13 @@ def main(argv=None) -> None:
         raise SystemExit(f"El nodo {args.nodo} no está en {args.config}")
 
     log = logging.getLogger(f"puente.{args.nodo}")
-    fuente = FuenteSerie(args.puerto or cfg_nodo["puerto_serie"], args.baud or cfg_nodo["baudios"],
+    puerto_env = os.environ.get(f"SERIAL_PORT_{args.nodo.upper()}")
+    fuente = FuenteSerie(args.puerto or puerto_env or cfg_nodo["puerto_serie"], args.baud or cfg_nodo["baudios"],
                          cfg["serie"]["reintento_s"], log)
     lector = ParserLecturas(cfg_nodo["formato"], cfg_nodo["campos"], cfg["rangos"])
-    puente = armar_puente(args.nodo, cfg, args.broker, fuente, lector, cliente=f"puente-{args.nodo}", log=log)
+    cliente = f"{'sim-serie' if args.simulado else 'puente'}-{args.nodo}"
+    puente = armar_puente(args.nodo, cfg, args.broker, fuente, lector, cliente=cliente,
+                          simulado=args.simulado, log=log)
 
     signal.signal(signal.SIGTERM, lambda *_: puente.detener())  # systemctl stop / kill
     try:

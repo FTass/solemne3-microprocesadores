@@ -14,6 +14,7 @@ from agente.memoria import (
     combinar_memoria,
     escribir_memoria_archivo,
     leer_memoria_archivo,
+    parsear_iso,
     parsear_memoria_jsonl,
 )
 from agente.reglas import PoliticaInvalida, cargar_politicas_defecto, validar_politicas
@@ -270,23 +271,31 @@ class AlmacenAgente:
 
     def cargar_decision(self) -> tuple[dict | None, str]:
         """Descarga `decision.json` desde Drive o usa la copia en caché local si no hay red."""
+        local = None
+        if self.ruta_decision.exists():
+            try:
+                datos = json.loads(self.ruta_decision.read_text(encoding="utf-8"))
+                if isinstance(datos, dict):
+                    local = datos
+            except (OSError, json.JSONDecodeError):
+                pass
         if self.remoto is not None:
             try:
                 crudo = self.remoto.leer_archivo("decision.json")
                 if crudo:
                     dec = json.loads(crudo)
-                    _escribir_atomico(self.ruta_decision, json.dumps(dec, ensure_ascii=False, indent=2))
-                    return dec, "drive"
-                return None, "drive"
+                    if isinstance(dec, dict):
+                        fecha_local = parsear_iso(local.get("generado_en")) if local else None
+                        fecha_remota = parsear_iso(dec.get("generado_en"))
+                        if fecha_local and (fecha_remota is None or fecha_local > fecha_remota):
+                            return local, "cache_local"
+                        _escribir_atomico(self.ruta_decision, json.dumps(dec, ensure_ascii=False, indent=2))
+                        return dec, "drive"
+                if local is None:
+                    return None, "drive"
             except (ErrorDrive, json.JSONDecodeError):
                 pass
-
-        if self.ruta_decision.exists():
-            try:
-                return json.loads(self.ruta_decision.read_text(encoding="utf-8")), "cache_local"
-            except (OSError, json.JSONDecodeError):
-                return None, "cache_local"
-        return None, "ninguna"
+        return (local, "cache_local") if local is not None else (None, "ninguna")
 
     def guardar_ciclo(
         self,

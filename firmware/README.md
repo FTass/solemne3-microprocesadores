@@ -1,3 +1,5 @@
 # Firmware
 
-Pendiente: lectura de sensores, comunicación JSON por USB serial, control del LED integrado, validación de órdenes y modo seguro. No se incluye firmware ficticio; la configuración de los dos nodos dependerá de la disponibilidad de un segundo Arduino UNO prestado.
+- [n1](nodo1/README.md) adquiere seis variables y controla el LED externo D5.
+- [n2](nodo2/README.md) queda preparado para un Arduino físico opcional.
+- [prueba_led](prueba_led/prueba_led.ino) comprueba de forma aislada el cableado de D5.

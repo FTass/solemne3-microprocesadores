@@ -30,6 +30,7 @@ VERSIONES_ESQUEMA = {"1.0"}
 DIR_MODELO = Path(__file__).resolve().parent / "publicado"
 ARCHIVO_MODELO = "model.json"
 ARCHIVO_HASH = "model.sha256"
+ARCHIVO_CACHE = "modelo_validado.json"
 
 CAMPOS = {
     "schema_version": str,
@@ -95,7 +96,7 @@ def validar_modelo(contenido: bytes, hash_texto: str) -> dict:
     if m["tipo_objetivo"] != "cambio":
         raise ModeloInvalido("tipo_objetivo no soportado")
     vars_ = m["variables_entrada"]
-    if not vars_ or any(v not in features.DEFINICIONES for v in vars_):
+    if not vars_ or any(not isinstance(v, str) or v not in features.DEFINICIONES for v in vars_):
         raise ModeloInvalido("variables_entrada vacías o desconocidas")
     if len(m["coeficientes"]) != len(vars_):
         raise ModeloInvalido("La cantidad de coeficientes no coincide con las variables de entrada")
@@ -107,8 +108,13 @@ def validar_modelo(contenido: bytes, hash_texto: str) -> dict:
         raise ModeloInvalido("horizonte_s no es coherente con ventana_s y horizonte_ventanas")
     if m["ventanas_requeridas"] < max(features.VENTANAS_REQUERIDAS[v] for v in vars_):
         raise ModeloInvalido("ventanas_requeridas es menor que lo que exigen las variables")
-    if len(m["rango_valido"]) != 2 or not all(_finito(x) for x in m["rango_valido"]):
+    rango = m["rango_valido"]
+    if len(rango) != 2 or not all(_finito(x) for x in rango) or rango[0] >= rango[1]:
         raise ModeloInvalido("rango_valido incorrecto")
+    if m["min_lecturas_ventana"] <= 0:
+        raise ModeloInvalido("La ventana necesita al menos una lectura")
+    if not _finito(m["antiguedad_maxima_s"]) or m["antiguedad_maxima_s"] <= 0:
+        raise ModeloInvalido("La antigüedad máxima debe ser positiva")
     met = m["metricas"]
     if not all(_finito(met.get(k)) for k in METRICAS):
         raise ModeloInvalido("Faltan métricas o no son numéricas")
@@ -122,9 +128,13 @@ def cargar_modelo(directorio: str | Path = DIR_MODELO) -> dict:
     """Lee y valida el modelo local. Lanza ModeloInvalido si no existe o no es válido."""
     d = Path(directorio)
     try:
+        cache = d / ARCHIVO_CACHE
+        if cache.is_file():
+            paquete = json.loads(cache.read_text(encoding="utf-8"))
+            return validar_modelo(paquete["contenido"].encode("utf-8"), paquete["hash"])
         contenido = (d / ARCHIVO_MODELO).read_bytes()
         hash_texto = (d / ARCHIVO_HASH).read_text(encoding="utf-8")
-    except FileNotFoundError as e:
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
         raise ModeloInvalido(f"No existe un modelo aprobado en {d}") from e
     return validar_modelo(contenido, hash_texto)
 
@@ -164,6 +174,9 @@ def actualizar_modelo(
     token: str | None = None,
     timeout: float = 30.0,
     descargar=_descargar,
+    *,
+    cache_atomica: bool = False,
+    modelo_base: dict | None = None,
 ) -> dict:
     """Descarga model.json y model.sha256 desde `url_base` y los instala si son válidos.
 
@@ -171,14 +184,29 @@ def actualizar_modelo(
     e indica qué modelo queda vigente.
     """
     try:
-        vigente = cargar_modelo(directorio)["model_version"]
+        anterior = cargar_modelo(directorio)
     except ModeloInvalido:
-        vigente = None
+        anterior = None
+    if modelo_base and (anterior is None or modelo_base["model_version"] > anterior["model_version"]):
+        anterior = modelo_base
+    vigente = anterior["model_version"] if anterior else None
     base = url_base.rstrip("/")
     try:
         contenido = descargar(f"{base}/{ARCHIVO_MODELO}", token, timeout)
         hash_texto = descargar(f"{base}/{ARCHIVO_HASH}", token, timeout).decode("utf-8")
-        m = instalar_modelo(contenido, hash_texto, directorio)
+        m = validar_modelo(contenido, hash_texto)
+        if anterior:
+            if m["model_version"] < vigente:
+                raise ModeloInvalido("La versión remota es anterior a la vigente")
+            if any(m[k] != anterior[k] for k in ("variable_objetivo", "horizonte_s", "unidad")):
+                raise ModeloInvalido("La predicción remota no coincide con la variable, horizonte o unidad vigentes")
+            if m["model_version"] == vigente:
+                return {"actualizado": True, "modelo_vigente": vigente, "anterior": vigente}
+        if cache_atomica:
+            paquete = {"contenido": contenido.decode("utf-8"), "hash": hash_texto}
+            _escribir_atomico(Path(directorio) / ARCHIVO_CACHE, json.dumps(paquete).encode("utf-8"))
+        else:
+            instalar_modelo(contenido, hash_texto, directorio)
     except (OSError, ModeloInvalido, UnicodeDecodeError) as e:
         return {
             "actualizado": False,

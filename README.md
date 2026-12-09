@@ -14,27 +14,40 @@ decisiones deterministas; los nodos y servicios se comunican mediante MQTT.
 - `agente/` y `modelo/`: decisión por reglas y predicción de temperatura.
 - `data/` y `docs/`: datos y documentación del proyecto.
 
-## Ejecutar localmente
+## Instalación y arranque
 
-1. Crea y configura `.env` a partir de `.env.example`. Define las credenciales
-   MQTT y un `API_TOKEN` para proteger el control manual.
-2. Instala dependencias e inicia el backend:
-
-   ```bash
-   python -m venv .venv
-   .venv/bin/pip install -r backend/requirements.txt -r puente/requirements.txt
-   .venv/bin/python -m backend
-   ```
-3. Abre <http://localhost:8000/> para el dashboard y
-   <http://localhost:8000/docs> para la API.
-
-Sin broker MQTT, la API y el dashboard pueden abrirse, pero no habrá telemetría
-en vivo ni órdenes físicas.
-
-## Pruebas
+Desde la raíz del repositorio:
 
 ```bash
-.venv/bin/python -m pytest backend/tests -q
+python3 -m venv .venv
+.venv/bin/pip install -r backend/requirements.txt -r puente/requirements.txt -r agente/requirements.txt
 ```
 
-GitHub Actions ejecuta estas pruebas en `.github/workflows/backend.yml`.
+Para ejecutar con Arduino, prepara `.env` a partir de `.env.example`. Configura la CA y las credenciales de Mosquitto por rol, un `API_TOKEN` y la ruta USB estable en `SERIAL_PORT_N1`. El backend escucha en `BACKEND_HOST` y `BACKEND_PORT`, por defecto desde la red local en el puerto 8000.
+
+```bash
+.venv/bin/python -m backend
+```
+
+El dashboard está en <http://localhost:8000/> y la API en <http://localhost:8000/docs>. El control manual usa el token privado de esa instalación. El [despliegue en dos máquinas](docs/despliegue_cluster.md) incluye Mosquitto, bridge TLS, servicios al inicio y conexión del USB. Los [tópicos MQTT y permisos](broker/topicos.md) explican las responsabilidades de cada usuario.
+
+### Simulación local
+
+Con `mosquitto`, `mosquitto_passwd`, `openssl`, `socat` y `flock` instalados:
+
+```bash
+puente/servicios/simular_pc.sh
+```
+
+Arranca dos Arduino virtuales, un broker TLS local, SQLite, dashboard y agente. La web identifica las lecturas y el LED como simulados. Los datos y el token de la simulación se guardan en `.cache/eq07-simulacion/`. Puedes cambiar la temperatura de n1 con `EQ07_TEMP_N1_SIM` y el puerto web con `EQ07_PUERTO_WEB_SIM`.
+
+## Pruebas y entrega
+
+```bash
+.venv/bin/python -m pytest -q
+broker/probar_cluster_local.sh
+```
+
+- [Ficha](docs/ficha.md), [arquitectura](docs/arquitectura.md) y [checklist de la rúbrica](docs/checklist.md).
+- GitHub Actions ejecuta las pruebas de la API. Los workflows de [entrenamiento](modelo/README.md) y [agente](agente/README.md) describen sus variables y secretos. La exportación usa `HF_DATASET_REPO` y `HF_TOKEN`. El agente usa `DRIVE_ENDPOINT_URL` y `DRIVE_API_KEY`, con ejecución local y caché cuando falla Drive.
+- Herramientas de IA declaradas en esta integración: OpenAI Codex para revisión del código, implementación, pruebas y documentación. El agente IoT ejecuta reglas deterministas.

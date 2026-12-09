@@ -3,7 +3,7 @@ import json
 import pandas as pd
 import pytest
 
-from puente.export_dataset import DestinoLocal, FuenteCSV, exportar_una_vez
+from puente.export_dataset import DestinoLocal, FuenteCSV, FuenteSQLite, exportar_una_vez
 
 from .conftest import lecturas_sinteticas
 
@@ -78,3 +78,22 @@ def test_fuente_csv_y_entrenamiento_con_lotes_exportados(tmp_path):
     assert r["exportado"]
     df = features.cargar_csv(_archivos(tmp_path / "hf"))  # el lote exportado es legible por el entrenamiento
     assert len(df) == 180
+
+
+def test_sqlite_exporta_lecturas_rezagadas_sin_mezclar_fuentes(tmp_path):
+    fuente = FuenteSQLite(tmp_path / "backend.sqlite")
+    destino = DestinoLocal(tmp_path / "salida")
+    estado = tmp_path / "estado.json"
+    try:
+        fuente.db.guardar_lectura("n1", {"seq": 2, "ts": "2026-12-09T12:01:00Z", "lecturas": {"temp_C": 25}})
+        assert exportar_una_vez(fuente, lambda: True, destino, estado)["lecturas"] == 1
+        fuente.db.guardar_lectura("n2", {"seq": 1, "ts": "2026-12-09T12:02:00Z", "lecturas": {"temp_C": 30}})
+        fuente.db.guardar_lectura("n1", {"seq": 1, "ts": "2026-12-09T12:00:00Z", "lecturas": {"temp_C": 24}})
+        fuente.db.guardar_lectura("n1", {
+            "seq": 3, "ts": "2026-12-09T12:03:00Z", "simulado": True, "lecturas": {"temp_C": 40},
+        })
+        assert exportar_una_vez(fuente, lambda: True, destino, estado)["lecturas"] == 1
+        total = pd.concat(pd.read_csv(archivo) for archivo in _archivos(tmp_path / "salida"))
+        assert set(total["temp_C"]) == {24, 25}
+    finally:
+        fuente.db.cerrar()

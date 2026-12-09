@@ -8,17 +8,24 @@ user nodo_n1
 topic write micro/eq07/nodo/n1/telemetria
 topic write micro/eq07/nodo/n1/estado
 topic read micro/eq07/actuador/led/cmd
+topic read micro/eq07/actuador/led/prueba
+topic read micro/eq07/cluster/lider
+topic read micro/eq07/nodo/n1/recibido
 topic write micro/eq07/actuador/led/estado
 
 # Nodo n2 (Arduino B en el PC, solo sensores): publica su telemetría y su estado.
 user nodo_n2
 topic write micro/eq07/nodo/n2/telemetria
 topic write micro/eq07/nodo/n2/estado
+topic write micro/eq07/demo/nodo/n2/telemetria
+topic write micro/eq07/demo/nodo/n2/estado
 
 # Backend: lee todo el árbol del equipo y publica órdenes manuales.
 user backend
 topic read micro/eq07/#
 topic write micro/eq07/actuador/led/cmd
+topic write micro/eq07/actuador/led/prueba
+topic write micro/eq07/nodo/n1/recibido
 
 # Agente (puente del líder): solo escribe la orden y la decisión.
 # No tiene ninguna línea "read": por eso no puede leer la telemetría ni ningún otro tópico.

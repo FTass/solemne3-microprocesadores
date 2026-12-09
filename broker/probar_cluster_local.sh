@@ -6,13 +6,17 @@
 # No modifica tu .env ni broker/passwd: trabaja de forma aislada en broker/pruebas_local/ (ignorado por git).
 #
 # Requisitos: mosquitto, mosquitto_passwd, openssl y .venv/bin/python (o python3 con paho-mqtt).
-# Uso: broker/probar_cluster_local.sh
+# Uso: broker/probar_cluster_local.sh [--presentacion]
 set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 TRABAJO="$REPO/broker/pruebas_local"
 PYTHON="$REPO/.venv/bin/python"
 [ -x "$PYTHON" ] || PYTHON="python3"
+PRESENTACION=false
+if [ "${1:-}" = "--presentacion" ]; then
+    PRESENTACION=true
+fi
 
 for cmd in mosquitto mosquitto_passwd openssl "$PYTHON"; do
     command -v "$cmd" >/dev/null 2>&1 || {
@@ -113,13 +117,15 @@ PID_BROKER_RASPI=""
 PID_BROKER_PC=""
 PID_LIDER_RASPI=""
 PID_LIDER_PC=""
+PID_WEB=""
+PID_N2=""
 
 limpiar() {
-    for pid in "$PID_LIDER_RASPI" "$PID_LIDER_PC" "$PID_BROKER_RASPI" "$PID_BROKER_PC"; do
+    for pid in "$PID_WEB" "$PID_N2" "$PID_LIDER_RASPI" "$PID_LIDER_PC" "$PID_BROKER_RASPI" "$PID_BROKER_PC"; do
         [ -n "$pid" ] && kill -TERM "$pid" 2>/dev/null || true
     done
     sleep 0.5
-    for pid in "$PID_LIDER_RASPI" "$PID_LIDER_PC" "$PID_BROKER_RASPI" "$PID_BROKER_PC"; do
+    for pid in "$PID_WEB" "$PID_N2" "$PID_LIDER_RASPI" "$PID_LIDER_PC" "$PID_BROKER_RASPI" "$PID_BROKER_PC"; do
         [ -n "$pid" ] && kill -KILL "$pid" 2>/dev/null || true
     done
 }
@@ -139,6 +145,34 @@ try:
     print("" if val is None else val)
 except Exception:
     print("")
+PY
+}
+
+seq_presentacion() {
+    "$PYTHON" - "$1" <<'PY'
+import json
+import sys
+import time
+from urllib.request import urlopen
+
+limite = time.monotonic() + 20
+while time.monotonic() < limite:
+    try:
+        with urlopen("http://127.0.0.1:18082/api/estado", timeout=1) as respuesta:
+            estado = json.load(respuesta)
+        with urlopen("http://127.0.0.1:18082/api/lecturas/n2/latest", timeout=1) as respuesta:
+            ultima = json.load(respuesta)
+        if estado["presentacion"] and (estado["cluster"] or {}).get("lider") == sys.argv[1]:
+            if ultima["simulado"] == 1 and any(
+                n["nodo"] == "n2" and n["estado"] == "online" and n["simulado"] == 1 for n in estado["nodos"]
+            ):
+                print(ultima["seq"])
+                break
+    except (OSError, KeyError):
+        pass
+    time.sleep(.25)
+else:
+    sys.exit("El panel de presentación no confirmó n2 simulado y líder " + sys.argv[1])
 PY
 }
 
@@ -188,6 +222,21 @@ esperar_campo "$ESTADO_PC" "rol" "respaldo" 20
 esperar_campo "$ESTADO_PC" "lider_actual" "raspi" 20
 echo "  OK: raspi es LIDER y pc es RESPALDO (bridge sincronizando latidos)."
 
+if "$PRESENTACION"; then
+    MQTT_BROKER_HOST=127.0.0.1 MQTT_BROKER_PORT="$PUERTO_PC_TLS" MQTT_CA_CERT="$TRABAJO/certs/ca.crt" \
+        PUENTE_COLA_DIR="$TRABAJO/colas" \
+        "$PYTHON" -m puente.simulador --env "$TRABAJO/test.env" --nodos n2 --presentacion \
+        >"$TRABAJO/logs/n2_demo.log" 2>&1 &
+    PID_N2=$!
+    EQ07_PRESENTACION=1 EQ07_SIMULACION=0 MQTT_BROKER_HOST=127.0.0.1 MQTT_BROKER_PORT="$PUERTO_PC_TLS" \
+        MQTT_CA_CERT="$TRABAJO/certs/ca.crt" MQTT_USERNAME=backend MQTT_PASSWORD="$PASS_NODO" \
+        BACKEND_MQTT_CLIENT_ID=eq07-web-prueba-presentacion BACKEND_DB="$TRABAJO/presentacion.sqlite" \
+        "$PYTHON" -m uvicorn backend.app:app --host 127.0.0.1 --port 18082 --timeout-graceful-shutdown 2 \
+        >"$TRABAJO/logs/web_demo.log" 2>&1 &
+    PID_WEB=$!
+    SEQ_ANTES="$(seq_presentacion raspi)"
+fi
+
 echo "[3/4] Prueba de Caos 2: matando abruptamente máquina líder (broker + proceso raspi)..."
 T_CAIDA="$("$PYTHON" -c 'import time; print(f"{time.monotonic():.3f}")')"
 kill -KILL "$PID_LIDER_RASPI" "$PID_BROKER_RASPI" 2>/dev/null || true
@@ -199,6 +248,11 @@ esperar_campo "$ESTADO_PC" "rol" "lider" 30
 T_RECUP="$("$PYTHON" -c 'import time; print(f"{time.monotonic():.3f}")')"
 ELAPSED="$("$PYTHON" -c "print(f'{float(${T_RECUP}) - float(${T_CAIDA}):.2f}')")"
 echo "  OK: pc asumió como LIDER automáticamente en ${ELAPSED} s (objetivo rúbrica: < 30 s)."
+if "$PRESENTACION"; then
+    SEQ_DESPUES="$(seq_presentacion pc)"
+    [ "$SEQ_DESPUES" -gt "$SEQ_ANTES" ] || { echo "ERROR: n2 dejó de avanzar durante el relevo"; exit 1; }
+    echo "  OK: el panel siguió disponible y n2 simulado avanzó de seq ${SEQ_ANTES} a ${SEQ_DESPUES}."
+fi
 
 echo "[4/4] Reincorporación: volviendo a levantar broker y monitor raspi..."
 mosquitto -c "$TRABAJO/broker_raspi.conf" >"$TRABAJO/logs/broker_raspi_reinc.log" 2>&1 &

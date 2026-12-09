@@ -112,7 +112,7 @@ def test_modo_offline_y_sincronizacion_posterior_caos_4(tmp_path):
     assert res1["guardado_drive"]["modo_offline"] is True
     assert almacen.tiene_pendientes() is True
     assert (tmp_path / "cache" / "decision.json").exists()
-    assert (tmp_path / "cache" / "informes" / "informe_eqXX_20261201T1000Z.md").exists()
+    assert (tmp_path / "cache" / "informes" / "informe_eq07_20261201T1000Z.md").exists()
 
     # 2) Vuelve Internet: el siguiente ciclo sincroniza los pendientes previos y el ciclo actual
     sim.online = True
@@ -129,9 +129,9 @@ def test_modo_offline_y_sincronizacion_posterior_caos_4(tmp_path):
     assert almacen.tiene_pendientes() is False
     assert "decision.json" in sim.archivos
     assert "memoria.jsonl" in sim.archivos
-    assert "informe_eqXX_20261201T1000Z.md" in sim.informes
+    assert "informe_eq07_20261201T1000Z.md" in sim.informes
     # Ambas decisiones (la offline y la online) están en Drive sin duplicarse
     lineas_mem = [json.loads(ln) for ln in sim.archivos["memoria.jsonl"].splitlines() if ln.strip()]
     ids_mem = [m["id"] for m in lineas_mem]
-    assert "eqXX-20261201T1016" in ids_mem
-    assert "eqXX-20261201T1022" in ids_mem
+    assert "eq07-20261201T1016" in ids_mem
+    assert "eq07-20261201T1022" in ids_mem

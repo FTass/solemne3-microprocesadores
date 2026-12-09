@@ -81,3 +81,15 @@ def test_descarga_fallida_sin_modelo_previo(tmp_path):
     r = actualizar_modelo("https://x", tmp_path, descargar=_servidor({}))
     assert not r["actualizado"] and r["modelo_vigente"] is None
     assert "no dispone de un modelo aprobado" in r["mensaje"]
+
+
+def test_cache_atomica_conserva_version_si_el_servidor_retrocede(dir_modelo_valido):
+    def servidor(version):
+        contenido, hash_texto = serializar(modelo_ejemplo(model_version=version))
+        return _servidor({"model.json": contenido, "model.sha256": hash_texto.encode()})
+
+    nuevo = actualizar_modelo("https://x", dir_modelo_valido, descargar=servidor(2), cache_atomica=True)
+    assert nuevo["modelo_vigente"] == 2
+    rechazado = actualizar_modelo("https://x", dir_modelo_valido, descargar=servidor(1), cache_atomica=True)
+    assert not rechazado["actualizado"]
+    assert cargar_modelo(dir_modelo_valido)["model_version"] == 2

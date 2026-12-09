@@ -1,20 +1,19 @@
 # Agente Autónomo — Proyecto Microprocesadores (Solemne 3)
 
-> **Pendiente:** Reemplazar `eqXX` por el número oficial del equipo en este archivo, en `politicas.json`, en el nombre de la carpeta de Google Drive (`Agente_eqXX/`) y en las variables de entorno (`EQUIPO_ID`).
 
 ## 1. Descripción del proyecto
 
-Sistema IoT distribuido de monitoreo ambiental con arquitectura redundante (Raspberry Pi + PC, dos nodos Arduino y servicios gratuitos en la nube). Los nodos miden variables ambientales (`temp_C`, `hum_pct`, `luz_lux`, `dist_cm`, `movimiento`) y el sistema predice la evolución de la **temperatura (`temp_C`)** para anticipar condiciones de sobretemperatura y accionar el **LED integrado del Arduino (`led`)** como actuador indicador/preventivo.
+Sistema IoT distribuido de monitoreo ambiental con arquitectura redundante (Raspberry Pi + PC, n1 físico, n2 opcional y servicios gratuitos en la nube). Los nodos miden variables ambientales (`temp_C`, `hum_pct`, `luz_lux`, `dist_cm`, `movimiento`, `bpm`) y el sistema predice la evolución de la **temperatura (`temp_C`)** para anticipar condiciones de sobretemperatura y accionar el **LED externo del Arduino en D5 (`led`)** como actuador indicador/preventivo.
 
 ## 2. Definición de la ficha aplicable al agente
 
 | Campo | Definición |
 |---|---|
-| **Equipo** | `eqXX` (pendiente confirmar número de equipo) |
+| **Equipo** | `eq07` |
 | **Variable crítica** | `temp_C` (temperatura en °C) |
 | **Horizonte del modelo** | `120 s` (modelo LAD aprobado en `modelo/publicado/model.json`) |
 | **Horizonte de proyección** | `300 s` (tendencia lineal reciente + predicción del modelo) |
-| **Actuador** | `led` (LED integrado del Arduino) |
+| **Actuador** | `led` (LED externo del Arduino en D5) |
 | **Estado seguro** | `apagar` (LED apagado si se pierde comunicación o no hay orden válida) |
 | **Modo de decisión** | Reglas deterministas, **sin LLM** |
 

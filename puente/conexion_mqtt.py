@@ -19,12 +19,15 @@ import paho.mqtt.client as mqtt
 
 class ConexionMQTT:
     def __init__(self, cliente_id, usuario, clave, host, puerto, keepalive_s,
-                 topico_estado, ultima_voluntad: dict, topico_ordenes=None, ca=None, log=None):
+                 topico_estado, ultima_voluntad: dict, topico_ordenes=None, ca=None, log=None, *,
+                 topicos_senales=None):
         self.log = log or logging.getLogger(__name__)
         self.host, self.puerto, self.keepalive_s = host, puerto, keepalive_s
         self.tls = ca is not None
         self.topico_ordenes = topico_ordenes
         self.ordenes = queue.Queue()  # órdenes recibidas; las procesa el hilo principal del puente
+        self.topicos_senales = topicos_senales or {}
+        self.senales = queue.Queue()
         self.conectado = threading.Event()
         self._retenidos = {}          # tópico → último estado publicado
         self._candado = threading.Lock()
@@ -72,6 +75,8 @@ class ConexionMQTT:
         self.log.info("Conectado al broker %s:%s%s", self.host, self.puerto, " (TLS)" if self.tls else "")
         if self.topico_ordenes:
             cliente.subscribe(self.topico_ordenes, qos=1)
+        if self.topicos_senales:
+            cliente.subscribe([(topico, 1) for topico in self.topicos_senales])
         with self._candado:
             retenidos = dict(self._retenidos)
         for topico, texto in retenidos.items():
@@ -88,4 +93,10 @@ class ConexionMQTT:
             self.log.error("El broker negó la suscripción a %s (revisar la ACL)", self.topico_ordenes)
 
     def _al_recibir(self, cliente, userdata, mensaje):
-        self.ordenes.put(mensaje.payload.decode("utf-8", errors="replace"))
+        texto = mensaje.payload.decode("utf-8", errors="replace")
+        if mensaje.topic == self.topico_ordenes:
+            self.ordenes.put(texto)
+        elif mensaje.topic in self.topicos_senales:
+            evento = self.topicos_senales[mensaje.topic]
+            if not mensaje.retain or evento == "lider":
+                self.senales.put((evento, texto))

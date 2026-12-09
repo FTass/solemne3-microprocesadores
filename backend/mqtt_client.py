@@ -5,12 +5,15 @@ import logging
 import math
 import os
 import threading
+import time
 from collections.abc import Callable
-from pathlib import Path
+from datetime import datetime, timezone
 
 import paho.mqtt.client as mqtt
 
 from backend.database import BaseDatos
+from puente.configuracion import cargar_env
+from puente.ordenes import FORMATO_ID, ValidadorOrdenes, leer_fecha
 
 log = logging.getLogger("backend.mqtt")
 
@@ -24,17 +27,6 @@ RANGOS = {
 }
 
 
-def cargar_env(ruta: Path) -> None:
-    if not ruta.exists():
-        return
-    for linea in ruta.read_text(encoding="utf-8").splitlines():
-        linea = linea.strip()
-        if not linea or linea.startswith("#") or "=" not in linea:
-            continue
-        clave, valor = linea.split("=", 1)
-        os.environ.setdefault(clave.strip(), valor.strip().strip('"'))
-
-
 class ClienteMQTT:
     def __init__(
         self,
@@ -42,28 +34,31 @@ class ClienteMQTT:
         equipo: str | None = None,
         on_event: Callable[[dict], None] | None = None,
     ):
-        cargar_env(Path(__file__).resolve().parent.parent / ".env")
+        cargar_env()
         self.db = db
         self.equipo = equipo or os.environ.get("EQUIPO_ID", "eq07")
+        self.simulacion = os.environ.get("EQ07_SIMULACION") == "1"
+        self.presentacion = not self.simulacion and os.environ.get("EQ07_PRESENTACION") == "1"
+        self.confirma_listo = os.environ.get("EQ07_CONFIRMA_LISTO") == "1"
+        self._ultima_confirmacion = float("-inf")
         self.on_event = on_event
         self.host = os.environ.get("MQTT_BROKER_HOST", "localhost")
         self.port = int(os.environ.get("MQTT_BROKER_PORT", "8883"))
         self.username = os.environ.get("MQTT_USERNAME") or "backend"
         self.password = os.environ.get("MQTT_PASSWORD") or os.environ.get("MQTT_PASS_BACKEND")
+        self.validador = ValidadorOrdenes("led", ("encender", "apagar"), ("manual",), (10, 300), 600)
         ca = os.environ.get("MQTT_CA_CERT")
-        self.ca = str(Path(ca)) if ca else None
+        self.ca = ca or None
         self.conectado = threading.Event()
         self.cliente = mqtt.Client(
             mqtt.CallbackAPIVersion.VERSION2,
-            client_id=f"backend-{self.equipo}",
+            client_id=os.environ.get("BACKEND_MQTT_CLIENT_ID") or f"backend-{self.equipo}",
             clean_session=False,
         )
         if self.username:
             self.cliente.username_pw_set(self.username, self.password or "")
         if self.ca:
-            ca_ruta = Path(self.ca)
-            if ca_ruta.exists():
-                self.cliente.tls_set(ca_certs=str(ca_ruta))
+            self.cliente.tls_set(ca_certs=self.ca)
         self.cliente.reconnect_delay_set(min_delay=1, max_delay=10)
         self.cliente.on_connect = self._al_conectar
         self.cliente.on_disconnect = self._al_desconectar
@@ -80,7 +75,12 @@ class ClienteMQTT:
         self.cliente.loop_stop()
 
     def publicar_manual(self, orden: dict) -> bool:
-        topico = f"micro/{self.equipo}/actuador/{orden['actuador']}/cmd"
+        return self._publicar(f"micro/{self.equipo}/actuador/{orden['actuador']}/cmd", orden)
+
+    def publicar_prueba_led(self, solicitud: dict) -> bool:
+        return self._publicar(f"micro/{self.equipo}/actuador/led/prueba", solicitud)
+
+    def _publicar(self, topico: str, orden: dict) -> bool:
         if not self.conectado.is_set():
             return False
         info = self.cliente.publish(
@@ -89,7 +89,13 @@ class ClienteMQTT:
             qos=1,
             retain=False,
         )
-        return info.rc == mqtt.MQTT_ERR_SUCCESS
+        if info.rc != mqtt.MQTT_ERR_SUCCESS:
+            return False
+        try:
+            info.wait_for_publish(timeout=3)
+            return info.is_published()
+        except RuntimeError:
+            return False
 
     def _al_conectar(self, cliente, userdata, flags, codigo, propiedades):
         if codigo.is_failure:
@@ -114,40 +120,78 @@ class ClienteMQTT:
     def _al_recibir(self, cliente, userdata, mensaje):
         try:
             texto = mensaje.payload.decode("utf-8", errors="replace")
-            payload = json.loads(texto)
+            payload = json.loads(texto, parse_constant=_constante_invalida)
             if not isinstance(payload, dict):
                 raise ValueError("payload MQTT debe ser un objeto JSON")
+            simulada = payload.get("simulado", False)
+            if type(simulada) is not bool:
+                raise ValueError("simulado debe ser booleano")
             topico = mensaje.topic
             partes = topico.split("/")
             if len(partes) < 4 or partes[0] != "micro" or partes[1] != self.equipo:
                 return
 
-            if partes[2] == "nodo" and partes[4] == "telemetria":
+            if partes[2] == "demo":
+                if not (self.presentacion and simulada and len(partes) == 6
+                        and partes[3:5] == ["nodo", "n2"] and partes[5] in {"telemetria", "estado"}):
+                    return
+                partes = partes[:2] + partes[3:]
+            elif (simulada and not self.simulacion) or (self.presentacion and partes[2:4] == ["nodo", "n2"]):
+                return
+
+            if len(partes) == 5 and partes[2] == "nodo" and partes[4] in {"telemetria", "estado"}:
                 nodo = partes[3]
-                lecturas = payload.get("lecturas")
-                if isinstance(lecturas, dict):
-                    lecturas = self._validar_lecturas(lecturas)
+                if payload.get("nodo", nodo) != nodo or not FORMATO_ID.fullmatch(nodo):
+                    raise ValueError("nodo incompatible con el tópico")
+                if partes[4] == "telemetria":
+                    lecturas = payload.get("lecturas", payload)
+                    if not isinstance(lecturas, dict):
+                        raise ValueError("lecturas debe ser un objeto")
+                    ts = leer_fecha(payload.get("ts"))
+                    if ts is None:
+                        raise ValueError("telemetría sin timestamp UTC válido")
+                    payload["ts"] = ts.strftime("%Y-%m-%dT%H:%M:%SZ")
+                    payload["lecturas"] = self._validar_lecturas(lecturas)
+                    fila = self.db.guardar_lectura(nodo, payload)
+                    self._emitir("lectura", fila)
+                    if self.confirma_listo and nodo == "n1" and simulada == self.simulacion:
+                        ahora = time.monotonic()
+                        edad = (datetime.now(timezone.utc) - ts).total_seconds()
+                        if -2 <= edad < 6 and ahora - self._ultima_confirmacion >= 4:
+                            cliente.publish(
+                                f"micro/{self.equipo}/nodo/n1/recibido",
+                                json.dumps({"seq": fila["seq"], "ts": fila["ts"]}), qos=1, retain=False,
+                            )
+                            self._ultima_confirmacion = ahora
                 else:
-                    lecturas = self._validar_lecturas(payload)
-                limpio = dict(payload)
-                limpio["lecturas"] = lecturas
-                fila = self.db.guardar_lectura(nodo, limpio)
-                self._emitir("lectura", fila)
-            elif partes[2] == "nodo" and partes[4] == "estado":
-                nodo = partes[3]
-                fila = self.db.guardar_estado_nodo(nodo, payload)
-                self._emitir("estado_nodo", fila)
-            elif partes[2] == "actuador" and partes[4] == "estado":
+                    fila = self.db.guardar_estado_nodo(nodo, payload)
+                    self._emitir("estado_nodo", fila)
+            elif len(partes) == 5 and partes[2] == "actuador" and partes[4] == "estado":
                 actuador = partes[3]
                 fila = self.db.guardar_estado_actuador(actuador, payload)
                 self._emitir("estado_actuador", fila)
-            elif partes[2] == "agente" and len(partes) >= 4:
+            elif partes[2:] == ["actuador", "led", "cmd"] and payload.get("origen") == "manual":
+                if getattr(mensaje, "retain", False):
+                    return
+                orden, motivo = self.validador.validar(texto)
+                if orden is None:
+                    raise ValueError(motivo)
+                self.db.guardar_orden_manual(orden, publicado=True)
+            elif partes[2:] == ["agente", "decision"]:
+                if not all(isinstance(payload.get(campo), str) for campo in ("id", "accion", "motivo")):
+                    raise ValueError("decisión sin identificador, acción o motivo")
+                if payload.get("prediccion") is not None and not isinstance(payload["prediccion"], dict):
+                    raise ValueError("predicción inválida")
                 fila = self.db.guardar_decision(payload)
                 self._emitir("decision_agente", fila)
-            elif partes[2] == "cluster" and partes[3] == "lider":
+            elif partes[2:] == ["cluster", "lider"]:
+                if not isinstance(payload.get("lider"), str) or leer_fecha(payload.get("ts")) is None:
+                    raise ValueError("latido de líder inválido")
+                if any(type(payload.get(campo)) is not int for campo in ("prioridad", "termino", "seq")):
+                    raise ValueError("latido de líder sin prioridad, término o secuencia")
                 fila = self.db.guardar_estado_cluster(payload)
                 self._emitir("estado_cluster", fila)
-        except (json.JSONDecodeError, ValueError, TypeError) as exc:
+        except (ValueError, TypeError, OverflowError) as exc:
             log.warning("Mensaje MQTT inválido en %s: %s", mensaje.topic, exc)
 
     @staticmethod
@@ -165,5 +209,11 @@ class ClienteMQTT:
             valor = float(valor)
             if not math.isfinite(valor) or not minimo <= valor <= maximo:
                 raise ValueError(f"{variable} fuera de rango")
+            if variable == "movimiento" and valor not in (0, 1):
+                raise ValueError("movimiento debe ser cero o uno")
             limpio[variable] = valor
-        return limpio
+        return {variable: limpio[variable] for variable in RANGOS if variable in limpio}
+
+
+def _constante_invalida(valor: str) -> None:
+    raise ValueError(f"El valor {valor} no pertenece a JSON")

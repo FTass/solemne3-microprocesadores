@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0",
-  "equipo": "eqXX",
+  "equipo": "eq07",
   "variable_critica": "temp_C",
   "unidad": "°C",
   "horizonte_modelo_s": 120,

@@ -56,16 +56,16 @@ class ValidadorOrdenes:
             if campo not in orden:
                 return None, f"falta_{campo}"
 
-        if not isinstance(orden["id"], str) or not FORMATO_ID.match(orden["id"]):
+        if not isinstance(orden["id"], str) or not FORMATO_ID.fullmatch(orden["id"]):
             return None, "id_invalido"
         if orden["actuador"] != self.actuador:
             return None, "actuador_incorrecto"
-        if orden["accion"] not in self.acciones:
+        if not isinstance(orden["accion"], str) or orden["accion"] not in self.acciones:
             return None, "accion_no_permitida"
-        if orden["origen"] not in self.origenes:
+        if not isinstance(orden["origen"], str) or orden["origen"] not in self.origenes:
             return None, "origen_no_permitido"
         duracion = orden["duracion_s"]
-        if isinstance(duracion, bool) or not isinstance(duracion, (int, float)):
+        if type(duracion) is not int:
             return None, "duracion_invalida"
         if not self.duracion_min <= duracion <= self.duracion_max:
             return None, "duracion_fuera_de_rango"

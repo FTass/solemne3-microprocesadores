@@ -2,7 +2,6 @@
 
 Agente IoT basado exclusivamente en **reglas deterministas (sin LLM)** que observa las lecturas de temperatura (`temp_C`), ejecuta inferencia con el modelo aprobado en `modelo/publicado/model.json`, evalúa sus aciertos y errores pasados en `memoria.jsonl`, proyecta la tendencia reciente y decide accionar el actuador `led` respetando los guardarraíles definidos en `politicas.json`.
 
-> **Pendiente:** Reemplazar `eqXX` por el número oficial de equipo en `EQUIPO_ID`, en `politicas.json`, en `agente.md` y en el nombre de la carpeta de Google Drive (`Agente_eqXX/`).
 
 ## Estructura
 
@@ -14,7 +13,7 @@ Agente IoT basado exclusivamente en **reglas deterministas (sin LLM)** que obser
 | `drive_client.py` | Cliente autenticado de Apps Script + caché local y cola offline (`pendientes_sync.json`) |
 | `informes.py` | Generación de informes Markdown con ID determinista y alerta opcional por Telegram |
 | `apps_script/Code.gs` | Código del Web App de Google Apps Script con autenticación por `DRIVE_API_KEY` |
-| `drive_templates/` | Plantillas iniciales para subir a `Agente_eqXX/` (`agente.md`, `politicas.json`, `memoria.jsonl`) |
+| `drive_templates/` | Plantillas iniciales para subir a `Agente_eq07/` (`agente.md`, `politicas.json`, `memoria.jsonl`) |
 | `tests/` | Pruebas automáticas con `pytest` |
 
 ## Reglas y guardarraíles
@@ -52,6 +51,9 @@ python -m agente.agente --fuente local --datos "data/*.csv" --usar-ultimo-ts
 El puente de la máquina líder descarga `decision.json` y `politicas.json`, vuelve a validar esquema, vencimiento, duplicados, guardarraíles y prioridad manual de 10 minutos, y publica en MQTT (`micro/{equipo}/actuador/{actuador}/cmd` y `micro/{equipo}/agente/decision` con QoS 1, no retenido):
 
 ```bash
+# Ciclo y consumo continuo de lecturas reales desde SQLite, en la máquina líder
+python -m puente.consumir_decision --desde-sqlite --intervalo 60
+
 # Prueba local sin Mosquitto (escribe mensajes en puente/publicaciones.jsonl)
 python -m puente.consumir_decision --solo-local --publicador-local puente/publicaciones.jsonl --forzar-lider --una-vez
 
@@ -69,9 +71,9 @@ Cuando no hay conectividad con Google Apps Script:
 
 ## Configuración de Google Drive y Apps Script
 
-1. Crear en Google Drive la carpeta `Agente_eqXX/` con subcarpeta `informes/` y subir los archivos de `agente/drive_templates/`. Compartirla con el docente como **Lector**.
+1. Crear en Google Drive la carpeta `Agente_eq07/` con subcarpeta `informes/` y subir los archivos de `agente/drive_templates/`. Compartirla con el docente como **Lector**.
 2. En [script.google.com](https://script.google.com), pegar `agente/apps_script/Code.gs`.
-3. En **Configuración del proyecto -> Propiedades de secuencia de comandos**, definir `DRIVE_API_KEY` (clave aleatoria fuerte) y `DRIVE_FOLDER_ID` (ID de la carpeta `Agente_eqXX/`).
+3. En **Configuración del proyecto -> Propiedades de secuencia de comandos**, definir `DRIVE_API_KEY` (clave aleatoria fuerte) y `DRIVE_FOLDER_ID` (ID de la carpeta `Agente_eq07/`).
 4. Desplegar como **Aplicación web** (*Ejecutar como: Yo*, *Acceso: Cualquier persona*) y guardar la URL en `DRIVE_ENDPOINT_URL` (GitHub Secret y `.env` local).
 
 ## Alertas por Telegram (opcional, +2 pts)

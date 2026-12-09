@@ -32,6 +32,10 @@ class ColaLocal:
                 id       TEXT PRIMARY KEY,
                 recibida TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS prioridad_manual (
+                id INTEGER PRIMARY KEY CHECK(id = 1),
+                recibida TEXT NOT NULL
+            );
             """
         )
         self.limpiar()
@@ -70,11 +74,22 @@ class ColaLocal:
         with self._candado:
             return self._db.execute("SELECT 1 FROM ordenes_vistas WHERE id = ?", (id_orden,)).fetchone() is not None
 
-    def registrar_orden(self, id_orden: str) -> None:
+    def registrar_orden(self, id_orden: str, manual: bool = False) -> None:
         with self._candado:
             self._db.execute(
                 "INSERT OR IGNORE INTO ordenes_vistas (id, recibida) VALUES (?, datetime('now'))", (id_orden,)
             )
+            if manual:
+                self._db.execute(
+                    "INSERT OR REPLACE INTO prioridad_manual VALUES (1, datetime('now'))"
+                )
+
+    def prioridad_manual_activa(self) -> bool:
+        with self._candado:
+            fila = self._db.execute(
+                "SELECT 1 FROM prioridad_manual WHERE recibida > datetime('now', '-600 seconds')"
+            ).fetchone()
+        return fila is not None
 
     def limpiar(self) -> None:
         """Borra lo ya enviado (salvo los últimos) y los id de órdenes de hace más de 7 días."""

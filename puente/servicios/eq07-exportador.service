@@ -1,14 +1,14 @@
 [Unit]
 Description=Equipo 07 - Exportador periódico de dataset a Hugging Face (solo líder)
-After=network-online.target eq07-lider.service
-Wants=network-online.target eq07-lider.service
+After=network-online.target eq07-lider.service eq07-backend.service
+Wants=network-online.target eq07-lider.service eq07-backend.service
 
 [Service]
 Type=simple
 User=__USUARIO__
 WorkingDirectory=__RUTA_REPO__
 EnvironmentFile=__RUTA_REPO__/.env
-ExecStart=__RUTA_REPO__/.venv/bin/python -m puente.export_dataset --fuente-csv data/grupo_1_20261018_sensores.csv --intervalo 600
+ExecStart=__RUTA_REPO__/.venv/bin/python -m puente.export_dataset --db --intervalo 600
 Restart=always
 RestartSec=10
 
